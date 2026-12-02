@@ -190,6 +190,13 @@ def verify_examples(document):
             seq, request = packet(exchange["request"], False)
             reply_seq, reply = packet(exchange["reply"], True)
             require(seq == sequence == reply_seq, "sequence mismatch")
+            if request[0] == 0xAA:
+                require(len(request) == 11, "PIVSPE request length")
+                expected_presentation = int.from_bytes(request[1:5], "little")
+                verification = request[5] in (1, 2, 3) and not request[8] & 2
+                require(bool(expected_presentation) == verification, "PIVSPE presentation identifier")
+            elif request[0] == 0xAD:
+                require(len(request) == 13 and any(request[1:5]), "pairing presentation identifier")
             sequence = sequence % 3 + 1
             frames += 2
         require(example["exchanges"], "empty example")
@@ -205,10 +212,17 @@ def verify_examples(document):
             auto_total = total
             auto_record.extend(reply[7:])
         if auto_total is not None:
-            require(len(auto_record) == auto_total and auto_total >= 55, "Auto record length")
-            signed_length = int.from_bytes(auto_record[53:55], "little")
-            trailing = auto_total - 55 - signed_length
+            require(len(auto_record) == auto_total and auto_total >= 68, "Auto record length")
+            require(auto_record[2] == 1, "PIV replay must report Data Model 01")
+            require(auto_record[3:7] == bytes.fromhex("01000000"), "Auto presentation identifier")
+            signed_length = int.from_bytes(auto_record[58:60], "little")
+            timing_offset = 60 + signed_length
+            trailing = auto_total - timing_offset - 8
             require(trailing in (0, 2), "Auto status-word length")
+            elapsed = int.from_bytes(auto_record[timing_offset:timing_offset + 4], "little")
+            bit_rate = int.from_bytes(auto_record[timing_offset + 4:timing_offset + 8], "little")
+            require(bool(elapsed) == (auto_record[0] == 0), "Auto elapsed time")
+            require(bool(bit_rate) == (auto_record[0] == 0), "Auto card transmit bit rate")
             require(auto_record[0] != 0 or trailing == 0, "success must omit status word")
             require(auto_record[0] not in (7, 8) or trailing == 0,
                     "local failure or timeout must omit status word")
@@ -218,13 +232,14 @@ def verify_examples(document):
             if auto_record[0] == 6:
                 require(auto_record[1] == 0, "Auto rejection detail must be zero")
         if example["id"] == "auto-status-word":
-            require(auto_record == bytes([6, 0]) + bytes.fromhex("0100000002000000")
-                    + bytes(41) + bytes.fromhex("9A0700006982"), "Auto full status word")
+            require(auto_record == bytes([6, 0, 1]) + bytes.fromhex("010000000100000002000000")
+                    + bytes(41) + bytes.fromhex("9A070000") + bytes(8) + bytes.fromhex("6982"),
+                    "Auto full status word")
         if example["id"] == "sm-credential-rejection":
             replies = [packet(row["reply"], True)[1] for row in example["exchanges"]]
             require(replies[:4] == [b"\x40", b"\x86\x03", b"\x86\x00", b"\x40"],
                     "credential rejection lifecycle")
-            require(replies[4][:5] == bytes.fromhex("8501020101"), "PIN rejection must preserve SM and VCI")
+            require(replies[4][:9] == bytes.fromhex("850101000000020101"), "PIN rejection must preserve SM and VCI")
             require(not example["apdus"], "modeled rejection must not claim captured APDUs")
         if example["id"].startswith("pin-expiration-"):
             kind = example["id"].removeprefix("pin-expiration-")
@@ -262,10 +277,10 @@ def verify_examples(document):
                     "replay skipped or reordered captured context")
         if example["id"] == "contact-sm":
             _, result = packet(example["exchanges"][-1]["reply"], True)
-            require(result[:5] == bytes.fromhex("8501010201"), "contact SM status")
+            require(result[:9] == bytes.fromhex("850101000000010201"), "contact SM status")
         if example["id"] == "contactless-pairing":
             _, result = packet(example["exchanges"][-1]["reply"], True)
-            require(result[:5] == bytes.fromhex("8501020101"), "VCI completion status")
+            require(result[:9] == bytes.fromhex("850101000000020101"), "VCI completion status")
         if example["id"] == "cache-before-card":
             replies = [packet(row["reply"], True)[1] for row in example["exchanges"]]
             require(replies[0:2] == [b"\x40", b"\x86\x00"], "cache lifecycle")
@@ -274,12 +289,12 @@ def verify_examples(document):
                    "auto-cvc-validation-failed": (2, 3), "auto-cryptogram-failed": (2, 4)}
         if example["id"] in failure:
             _, result = packet(example["exchanges"][0]["reply"], True)
-            require(result[0] == 0x89 and result[1:7] == bytes.fromhex("370000003700"), "Auto multipart fields")
+            require(result[0] == 0x89 and result[1:7] == bytes.fromhex("440000004400"), "Auto multipart fields")
             require(tuple(result[7:9]) == failure[example["id"]], "Auto result/detail mismatch")
-            require(result[9:17] == bytes.fromhex("0100000002000000"), "configured Auto counters")
-            require(result[17:58] == bytes(41), "unavailable identity must be zero")
-            require(result[58:] == bytes([0x9A if failure[example["id"]][1] == 1 else 0x9E, 7, 0, 0]),
-                    "configured key/algorithm and empty signature")
+            require(result[14:22] == bytes.fromhex("0100000002000000"), "configured Auto counters")
+            require(result[22:63] == bytes(41), "unavailable identity must be zero")
+            require(result[63:] == bytes([0x9A if failure[example["id"]][1] == 1 else 0x9E, 7]) + bytes(10),
+                    "configured key/algorithm, empty signature and zero timing fields")
             require(packet(example["exchanges"][1]["reply"], True)[1] == b"\x40", "completion repeated")
         if example["id"].startswith("diagnostic-"):
             require(vector is not None, "diagnostic example requires a source capture")

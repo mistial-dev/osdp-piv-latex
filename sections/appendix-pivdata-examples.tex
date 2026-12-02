@@ -2,13 +2,13 @@
 \label{app:pivdata-examples}
 
 These examples show the enhanced request defined in
-Section~\ref{sec:pivdata}, the OSDP~3.0 multi-part response defined in
+Section~\ref{sec:pivdata}, the Enhanced PIV multi-part response defined in
 Section~\ref{sec:pivdatar}, and the error reply defined in
 Section~\ref{sec:piverror}.
 
 In the frame exchanges below, the ACU and PD are simulated. Credential data comes from the identified
 existing card captures; constructed error cases are identified separately.
-These examples omit OSDP Secure Channel~3.0 for clarity. CRC detects
+These examples omit OSDP Secure Channel protection for clarity. CRC detects
 transmission errors. The exchanges provide neither authentication nor
 confidentiality. Some source captures used credential-side secure messaging;
 the examples use the data recovered after that processing.
@@ -32,7 +32,7 @@ Polls during processing receive ACK. The examples use a maximum frame size
 of \code{0x0080} bytes, including header and CRC; this leaves \code{0x0072} data bytes per
 PIVGETDATAR fragment when no security block is present.
 
-A whole-object read includes the object's outer tag, length, and value.
+A whole-object read includes the outer tag, length, and value.
 An inner-tag read includes the selected element's tag, length, and value,
 and excludes the enclosing object's tag and length. Offset and Requested Length
 then determine which bytes to return. Offset zero starts at the selected tag;
@@ -82,10 +82,11 @@ encoding \HexBytes{E1028000} established by the first erase.
 \end{enumerate}
 
 TWIC Part~2, Sections~5.2 and~5.4 and Appendices~E--F, define the transfers,
-short-read status, and empty E-Sticker encoding. Here Le is \code{0xFF};
-the complete objects contain fewer than 255 bytes, and each read returns
-\code{0x6282}. Under the response-length rules in
-paragraph~\ref{sec:card-response-length}, PIVGETDATA
+short-read status, and empty E-Sticker encoding. The capture uses positive
+Le \code{0xFF} for reads on this native NEXGEN application. The complete
+objects contain fewer than 255 bytes, and each read returns
+\code{0x6282}. Under the \hyperref[sec:card-response-length]{card response-length rules},
+PIVGETDATA
 \HexBytes{A301E10000000000} returns the captured object bytes in
 PIVGETDATAR: \HexBytes{E1058103414243} after writing and
 \HexBytes{E1028000} after erasing. The OSDP mapping uses TWIC Data Model

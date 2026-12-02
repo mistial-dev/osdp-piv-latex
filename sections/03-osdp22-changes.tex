@@ -1,55 +1,51 @@
 \section{Changes to OSDP 2.2}\label{sec:osdp22-changes}
 
-This section documents the normative deltas that apply when an OSDP~2.2 implementation adopts the Enhanced PIV profile. Each subsection references the original command definition and records the precise behavioral updates, encoding clarifications, and new error handling rules introduced by this proposal.
+This section defines Enhanced PIV changes to the commands inherited from
+OSDP~2.2. The Enhanced PIV forms apply over either base OSDP version and
+require the Secure Channel protection in Section~\ref{sec:osdp-secure-channel}.
 
 \subsection{Updated Command Definitions}
 
 \subsubsection{Authentication Challenge (osdp\_CRAUTH)}
 
 The \texttt{osdp\_CRAUTH} command, code \code{0xA5}, transports a
-\code{GENERAL AUTHENTICATE} operation to the credential. An OSDP~3.0 ACU
-\textbf{SHALL} use the new format with a PD that supports it. An OSDP~3.0
-PD \textbf{SHALL} support the new format and \textbf{MAY} also support
-the OSDP~2.2 format.
+\code{GENERAL AUTHENTICATE} operation to the credential. The active profile
+determines the request and reply format. A PD with Enhanced PIV disabled
+\textbf{SHALL} use its implemented base command and reply formats, or return
+\texttt{osdp\_NAK} \code{0x03} if the command is unsupported. For the base
+form, the PD and ACU \textbf{SHALL} use the algorithm field width specified by the
+selected base edition or its applicable correction. OSDP~2.2 specifies a
+one-octet algorithm. The published OSDP~2.2.2 table shows two octets, and the
+correction to Table~33 specifies one octet. Peers that implement the printed
+two-octet form \textbf{SHALL} use it only with a peer configured for that form.
 
-\paragraph{Request format and recognition}
-The new format uses the OSDP~3.0 multi-part fields immediately after the
-command code. The reassembled data consists of Format Marker \code{0xFF},
-Algorithm, Reference Identifier, and Challenge, in that order. The three
-leading fields are each one byte. \emph{MpSizeTotal} counts all of these
-bytes, including the marker, algorithm, and key reference.
+\paragraph{Enhanced PIV request format}
+The Enhanced form uses the multipart fields immediately after the command
+code. The reassembled data consists of Format Marker \code{0xFF}, Algorithm,
+Reference Identifier, and Challenge, in that order. The three leading fields
+are each one octet and count toward \emph{MpSizeTotal}.
 
-The first data fragment \textbf{SHALL} start at offset \code{0x0000} and
-contain at least one data byte. The PD \textbf{SHALL} select the new format
-when that first byte is \code{0xFF}. Otherwise, the PD \textbf{SHALL}
-select the OSDP~2.2 format if supported, or reject the request with
-\texttt{osdp\_NAK} \code{0x09} (unable to process command).
-This proposal reserves \code{0xFF} in that position as an OSDP format
-marker. A dual-format PD \textbf{SHALL NOT} interpret that byte as a
-legacy algorithm identifier. The marker is separate from the Algorithm
-field and is removed before the PD constructs the credential command.
+The first fragment \textbf{SHALL} start at offset zero and begin with the
+Format Marker. A missing marker \textbf{SHALL} produce \texttt{osdp\_NAK}
+\code{0x09}. The PD \textbf{SHALL NOT} use the marker to select the base or
+Enhanced format. Later fragments carry the remaining bytes of the same record.
+The PD \textbf{SHALL} validate the complete record before it sends a
+credential command. The record contains at least three octets. The algorithm
+and key reference determine the required challenge length.
 
-The PD \textbf{SHALL} retain the selected format until completion or
-cancellation. Later fragments carry the next bytes of the same data record;
-the marker and other fields are not repeated. Fragment boundaries may split
-the leading fields or the challenge. The PD \textbf{SHALL} validate the
-complete record before sending the credential command. The minimum record
-length is \code{0x0003}; the selected algorithm determines the required
-challenge length. A malformed new-format record \textbf{SHALL NOT} be
-retried as an OSDP~2.2 record. Multi-part framing errors use the applicable
-OSDP NAK rules. Invalid reassembled parameters return PIVERROR
-\code{0x0005} (invalid parameter) after acceptance.
-
-A PD accepting the OSDP~2.2 form \textbf{SHALL} use that form's request
-and response rules for the transaction. The rules below apply to the new form.
-The worked example in Appendix~\ref{app:crauth-examples} shows the marker,
-algorithm, and key reference divided between command fragments.
+The PD \textbf{SHALL} return \texttt{osdp\_ACK} for each accepted fragment,
+including the final fragment. After acceptance of the final fragment, invalid
+record parameters produce terminal PIVERROR \code{0x0005}. Invalid multipart
+framing uses the applicable base OSDP NAK. The PD \textbf{SHALL} handle pending and
+terminal replies under Paragraph~\ref{sec:deferred-completion}. The worked
+example in Appendix~\ref{app:crauth-examples} divides the marker, algorithm,
+and key reference between fragments.
 
 \begin{itemize}
-  \item Codes \code{0x05}, \code{0x06}, and \code{0x07} identify RSA private-key operations. Codes \code{0x08}, \code{0x0A}, and \code{0x0C} identify AES encryption with 128-, 192-, and 256-bit keys respectively. Codes \code{0x11} and \code{0x14} identify ECC P-256 and P-384 mechanisms; the selected key reference determines whether the operation is ECDSA signature generation or ECDH key establishment. Algorithm selection remains subject to the applicable NIST requirements.
+  \item Codes \code{0x05} and \code{0x07} identify RSA-3072 and RSA-2048 private-key operations. Codes \code{0x08}, \code{0x0A}, and \code{0x0C} identify AES encryption with 128-, 192-, and 256-bit keys respectively. Codes \code{0x11} and \code{0x14} identify ECC P-256 and P-384 mechanisms; the selected key reference determines whether the operation is ECDSA signature generation or ECDH key establishment. The ACU and PD \textbf{SHALL} apply the SP~800-78-5 restrictions for the requested key and operation. Enhanced CRAUTH \textbf{SHALL NOT} use RSA-1024 (algorithm \code{0x06}).
   \item The \emph{Key} field retains its role as the card’s reference identifier. PDs \textbf{SHALL NOT} reinterpret or remap the identifier.
-  \item For RSA algorithms (\code{0x05}, \code{0x06}, \code{0x07}), the \emph{Challenge} field carries the encoded datum for the RSA private-key operation. The PD forwards the value unmodified; padding and digest encoding are the responsibility of the ACU.
-  \item For AES algorithms (\code{0x08}, \code{0x0A}, \code{0x0C}), the \emph{Challenge} field contains the plaintext block(s) to be encrypted. PDs \textbf{SHALL} send the data to the credential without padding; ACUs \textbf{SHALL} provide data aligned to the block size dictated by the selected key length and card profile.
+  \item For RSA algorithms (\code{0x05}, \code{0x07}), the \emph{Challenge} field carries the encoded datum for the RSA private-key operation. The PD forwards the value unmodified; padding and digest encoding are the responsibility of the ACU.
+  \item For AES algorithms (\code{0x08}, \code{0x0A}, \code{0x0C}), the \emph{Challenge} field carries the plaintext challenge for the selected card operation. The ACU \textbf{SHALL} supply the challenge in the form required by that operation, using the 16-byte AES block size for all three key lengths. The PD \textbf{SHALL} forward the challenge without adding padding.
   \item For ECC signature operations using key references \code{0x9A}, \code{0x9C}, or \code{0x9E} with algorithms \code{0x11} or \code{0x14}, the \emph{Challenge} field carries the pre-hashed input to be signed. The PD \textbf{SHALL} issue \code{GENERAL AUTHENTICATE} with command data encoded as \texttt{7C Len 82 00 81 Len Challenge}; the credential returns the ECDSA signature in tag \code{0x82}. Exponentiation tag \code{0x85} \textbf{SHALL NOT} be used with \code{0x9A}, \code{0x9C}, or \code{0x9E}.
   \item For ECC key-establishment operations using key reference \code{0x9D} or retired key-management references, algorithms \code{0x11} and \code{0x14} use the \emph{Challenge} field to convey the peer public key. The PD \textbf{SHALL} issue \code{GENERAL AUTHENTICATE} with command data encoded as \texttt{7C Len 82 00 85 Len (04 || X || Y)}, where \texttt{X} and \texttt{Y} are the uncompressed coordinates for the selected curve and are left-padded with \code{0x00} as required. The credential performs elliptic-curve Diffie-Hellman in accordance with SP~800-73.
 \end{itemize}
@@ -62,24 +58,24 @@ access conditions. An available card-authentication key (\code{0x9E}) may be
 used without SM or PIN verification when the credential permits it. Shared
 card-transport rules appear in Subsection~\ref{sec:credential-sm-flow}.
 
-\paragraph{Deprecated osdp\_GENAUTH} The \texttt{osdp\_GENAUTH} command is deprecated and expected to be removed in a future revision of this specification. Using a PIV credential to decrypt or process arbitrary data is unsafe and unnecessary for credential verification; implementations \textbf{SHOULD} use \texttt{osdp\_CRAUTH} flows instead.
+\paragraph{Deprecated osdp\_GENAUTH}
+See Appendix~\ref{app:genauth-deprecation} for migration guidance.
 
 \subsubsection{Response to Challenge (osdp\_CRAUTHR)}
 
-OSDP~3.0 uses the same completion rule for CRAUTH and PIVGETDATA:
+Enhanced PIV uses the same completion rule for CRAUTH and PIVGETDATA:
 data replies carry successful results; one terminal PIVERROR reports a
 failed accepted operation. This replaces CRAUTH's OSDP~2.2 failure behavior.
 
 After accepting the complete CRAUTH request, the PD \textbf{SHALL} return
 the result on subsequent \texttt{osdp\_POLL} commands. On success, the PD
-\textbf{SHALL} return \texttt{osdp\_CRAUTHR} using the OSDP~3.0 multi-part
+\textbf{SHALL} return \texttt{osdp\_CRAUTHR} using the Enhanced PIV multi-part
 format. On failure, the PD \textbf{SHALL} return one
 \texttt{osdp\_PIVERROR} with the applicable error code from
 Subsection~\ref{sec:new-piv-error-codes}. That reply ends the operation.
 The PD \textbf{SHALL NOT} precede the error with an empty CRAUTHR.
 If CRAUTHR fragments have already been returned, the ACU \textbf{SHALL}
-discard the partial response when PIVERROR arrives. OSDP retransmissions
-repeat the same reply without repeating the credential operation.
+discard the partial response when PIVERROR arrives.
 Command rejection and transport faults continue to use the applicable
 OSDP NAK rules.
 
@@ -105,27 +101,47 @@ strip outer BER-TLV tags or lengths from the returned payload.
 \input{tables/osdp-crauthr}
 
 \paragraph{Card response-length requests}\label{sec:card-response-length}
-For logical card commands that request response data, the PD \textbf{SHALL} use
-an explicit nonzero response length appropriate to the requested data.
-When requesting the maximum response length, the PD \textbf{SHALL} use
-\code{0xFF} for short APDUs or \code{0xFFFF} for extended APDUs, requesting up
-to 255 or 65,535 response-data bytes, respectively. Shorter nonzero lengths
-\textbf{MAY} be used. This rule applies to application selection, commanded data
-retrieval and authentication, PIV Auto, and internal biometric-object reads.
-The PD \textbf{SHALL} use the APDU format supported by the credential and encode
-Le with one byte in short format, two bytes following extended Lc, or a leading
-\code{0x00} followed by two Le bytes in a case-2 extended command.
+The PD \textbf{SHALL} choose Le from the operation and the actual card
+application. SELECT uses the syntax for the application being selected.
+For the PIV application, including the Legacy TWIC ACA route through PIV,
+follow SP~800-73-5 Part~2, Sections~3.1.1,~3.1.2, and~3.2.4. Short SELECT and
+GET DATA use Le \code{0x00}. GENERAL AUTHENTICATE uses absent Le or the
+zero-encoded maximum as specified for the operation and chain position.
+When using extended APDUs, the zero-encoded maximum is \code{0x0000}
+following extended Lc, or \code{00 00 00} in a case-2 extended command.
+No-response operations retain absent Le. Credential SM wrapping and response
+chaining follow Section~4.2 of SP~800-73-5 Part~2, including the outer Le and
+protected status and length fields.
 
-For response continuation with status \code{61 XX}, the PD \textbf{SHALL} issue
-GET RESPONSE with an explicit length bounded by \code{0xFF} and the available
-count. SW2 \code{0x00} denotes at least 256 available bytes, so the next short
-GET RESPONSE requests \code{0xFF} bytes. It \textbf{SHALL} concatenate response
-data until the operation completes. A corrected nonzero length in \code{6C XX}
-may be used within these bounds; a credential requiring the zero-encoded maximum
-is reported through the command's existing credential-failure path, with its
-status word when available. Commands completing without response data retain
-their absent Le. Credential SM wrapping follows SP~800-73-5 Part~2, including
-its outer Le and protected expected-length encoding.
+For an ordinary response carrying \code{61 XX}, the PD \textbf{SHALL}
+append returned data and issue short GET RESPONSE with Le equal to SW2.
+\code{0x00} requests up to 256 bytes. The PD \textbf{SHALL} bound the
+assembled data and continuation count by its supported limits and terminate
+on timeout or a continuation that makes no progress. On an ordinary read
+or GET RESPONSE that returns \code{6C XX} with no data, the PD \textbf{MAY}
+retry once with the corrected short Le, including \code{0x00}. It
+\textbf{SHALL NOT} apply this retry to SELECT, VERIFY, PUT DATA,
+GENERAL AUTHENTICATE, or a protected exchange.
+
+\paragraph{Native TWIC response handling}
+For Data Model \code{0x02} with the native TWIC application selected, the PD
+\textbf{SHALL} follow TWIC Part~2, Sections~5.2--5.4 and Appendix~E.
+Contactless TWIC carries ISO/IEC~7816-4 APDUs over ISO/IEC~14443-4 (T=CL),
+as specified in TWIC Part~3, Section~4.6. The default short GET DATA APDU
+uses Le \code{0x00} over contactless T=CL and contact T=1. For contact T=0,
+the driver translates the command to a TPDU without Le as specified in
+Appendix~E. Native TWIC GENERAL AUTHENTICATE uses absent Le or \code{0x00}
+according to its chain position.
+
+Section~5.2, Note~3, describes a NEXGEN GET RESPONSE behavior that can
+return no data for zero Le. A PD \textbf{MAY} use Le \code{0xFF} after
+\code{61 00} on the ordinary native NEXGEN application route when this
+behavior is documented or established in interoperability testing for the
+selected full AID. Other nonzero SW2 counts are used as received. This
+exception does not apply to PIV routes or protected APDUs. A PD
+\textbf{MAY} use a positive initial GET DATA length for a documented native
+NEXGEN deployment, as permitted by Section~5.2. An empty \code{0x9000}
+response cannot complete a read of a required TLV.
 
 For TWIC \texttt{GET DATA} and its \texttt{GET RESPONSE} continuations,
 status \code{0x6282} indicates the end of available data before the requested
@@ -138,46 +154,32 @@ encoding). Normal object validation and selection rules then apply; the PD
 This rule applies to commanded reads, PIV Auto, and internal biometric-object reads.
 Appendix~\ref{ex:twic-esticker-live} shows a captured write/read/erase sequence.
 
-\paragraph{TSA interpretation and interoperability}
-ISO/IEC~7816-4:2020, Section~5.2, defines short Le \code{0x00} as 256 bytes and
-extended all-zero Le as 65,536 bytes. TWIC Part~2, Section~5.2, note~3
-(page~37), instead describes Le \code{0x00} yielding an empty \code{0x9000}
-response as ISO-compliant. Appendix~E (page~59) of the same TWIC specification
-uses the ISO zero-encoded maximum and directs T=1 GET DATA to use Le
-\code{0x00}. This proposal uses explicit nonzero response-length requests to
-accommodate TSA's interpretation. Other federally issued credentials may require
-the ISO zero-encoded maximum or different length handling. The PD reports a
-credential length rejection through the existing failure path.
-
 \subsubsection{Get PIV Data (osdp\_PIVGETDATA)}\label{sec:pivdata}
 
-OSDP~3.0 retains command code \code{0xA3} and introduces the PIVGETDATA
-request format defined here. An OSDP~3.0 ACU \textbf{SHALL} send the new
-format to a PD that supports it. An OSDP~3.0 PD \textbf{SHALL} support
-the new format and \textbf{MAY} also support the OSDP~2.2 format.
-The ACU \textbf{SHALL} confirm Enhanced PIV support (Function Code~12
-bit~\code{0x04}) before using the new format. The reply uses the
-OSDP~3.0 multi-part layout. Worked exchanges appear in
-Appendix~\ref{app:pivdata-examples}.
+Enhanced PIV uses command code \code{0xA3}. The ACU \textbf{SHALL}
+use the Enhanced request and response formats after the addressed PD accepts
+enablement. Worked exchanges appear in Appendix~\ref{app:pivdata-examples}.
 
-\paragraph{Recognizing the request format}
-The PD \textbf{SHALL} determine the format from the command data length,
-excluding the command code, OSDP header, security block, and trailer.
-The OSDP~2.2 format contains exactly \code{0x05} data bytes: a three-byte
-object identifier, a one-byte element identifier, and a one-byte offset.
-The new format contains \code{0x06} plus Identifier Length plus Tag Length
-data bytes, giving a range of \code{0x07} through \code{0x0C} bytes.
-These lengths do not overlap.
+\paragraph{Request format}
+The PD \textbf{SHALL} measure command data after decryption and removal of
+Secure Channel padding. The published base OSDP~2.2 and~2.2.2 request contains
+five data octets: a three-octet object identifier, a one-octet element
+identifier and a one-octet offset. The correction to OSDP~2.2.2 Table~31
+specifies six data octets with a two-octet offset. A PD that implements
+base PIVDATA \textbf{SHALL} accept both request lengths.
 
-A PD that supports both formats \textbf{SHALL} interpret exactly
-\code{0x05} data bytes using the OSDP~2.2 definition, including its selection
-and response rules. A new-format-only PD \textbf{SHALL} reject that request
-with PIVERROR \code{0x0005} (invalid parameter) on a later poll after ACK.
-For a new-format request, the PD \textbf{SHALL} validate both length fields
-and the exact total length before accessing the credential. Any other data
-length or invalid new-format field length produces the same error.
-The PD \textbf{SHALL NOT} reinterpret a malformed new-format request as
-an OSDP~2.2 request.
+Before Enhanced PIV is enabled, the PD \textbf{SHALL} use the base form
+matching the request length, including its selection and reply rules.
+It \textbf{SHALL} reject an invalid request length with
+\texttt{osdp\_NAK} \code{0x02}, or an unsupported command with
+\texttt{osdp\_NAK} \code{0x03}, without queuing an Enhanced PIV reply.
+
+An Enhanced request contains \code{0x06} plus Identifier Length plus Tag
+Length data octets, from \code{0x07} through \code{0x0C}. Once Enhanced PIV
+is enabled, the PD \textbf{SHALL} reject a request outside that range with
+\texttt{osdp\_NAK} \code{0x02}. An accepted request with invalid
+length fields produces terminal PIVERROR \code{0x0005}. The PD
+\textbf{SHALL NOT} try a different format after rejection.
 
 \input{tables/osdp-pivdata}
 
@@ -193,14 +195,17 @@ and trailing request bytes with \texttt{osdp\_PIVERROR} \code{0x0005}
 (invalid parameter).
 
 For biometric and privacy-key objects, the request and every data-reply fragment
-\textbf{SHALL} use Secure Channel~3.0 with deployment-specific keys as specified
+\textbf{SHALL} use the OSDP Secure Channel with deployment-specific keys as specified
 in paragraph~\ref{sec:osdp-security}. The PD checks this requirement before
 accessing the credential, independently of the requested element or byte range.
+The same protection applies when an Enhanced PIV PD accepts the base OSDP~2.2
+PIVDATA format for one of these objects. The legacy request and response
+encodings and their base-version error handling rules still apply.
 
 The PD \textbf{SHALL} issue the card's \texttt{GET DATA} operation for the
-requested object on the active credential interface, using the response-length
-and continuation rules in paragraph~\ref{sec:card-response-length}. Each request reads the
-credential; the PD \textbf{SHALL NOT} substitute object data retained from an
+requested object on the active credential interface, using the
+\hyperref[sec:card-response-length]{response-length and continuation rules}.
+Each request reads the credential; the PD \textbf{SHALL NOT} substitute object data retained from an
 earlier request. If the credential denies access through that interface, the
 PD \textbf{SHALL} report the failure using \texttt{osdp\_PIVERROR}.
 When credential Secure Messaging (SM) is established, the PD
@@ -264,20 +269,12 @@ Figure~\ref{fig:pivgetdata-selection} shows how selection and fragmentation rela
 \input{figures/pivgetdata-selection}
 
 \paragraph{Acceptance and completion}
-The PD \textbf{SHALL} acknowledge an accepted operation with \texttt{osdp\_ACK}.
-Acceptance does not indicate successful card access or parameter validation.
-The PD \textbf{SHALL} return the result on a subsequent \texttt{osdp\_POLL}:
+The PD \textbf{SHALL} acknowledge an accepted request and report its result
+under Paragraph~\ref{sec:deferred-completion}. The terminal reply is
 \texttt{osdp\_PIVGETDATAR} for success or \texttt{osdp\_PIVERROR} for failure.
-While processing is incomplete, the PD \textbf{SHALL} answer polls with
-\texttt{osdp\_ACK}. Unsupported commands and transport faults retain their
-OSDP \texttt{osdp\_NAK} responses.
-
-Only one operation may be outstanding at that PD during this read.
-Until the read completes or is aborted, the ACU \textbf{SHALL} send only
-\texttt{osdp\_POLL} or \texttt{osdp\_ABORT} to that PD.
-The PD \textbf{SHALL} reject a competing command with \texttt{osdp\_NAK}
-\code{0x09} (unable to process command record) without replacing the active operation.
-Traffic to other PDs is unaffected.
+The ACU \textbf{SHALL} use only \texttt{osdp\_POLL} or \texttt{osdp\_ABORT}
+at that PD until the operation completes. A competing command receives
+\texttt{osdp\_NAK} \code{0x09} without replacing the active operation.
 On \texttt{osdp\_ABORT}, the PD \textbf{SHALL} discard pending data or errors,
 cancel further delivery, and return \texttt{osdp\_ACK}.
 It \textbf{SHALL NOT} subsequently report completion for that operation.
@@ -301,7 +298,7 @@ Error definitions appear in Subsection~\ref{sec:new-piv-error-codes}.
 
 \input{tables/osdp-pivdatar}
 
-The PD \textbf{SHALL} transfer the requested data using the OSDP~3.0 multi-part
+The PD \textbf{SHALL} transfer the requested data using the Enhanced PIV multi-part
 structure and usage rules. The ACU retrieves each fragment with \texttt{osdp\_POLL}.
 Every reply contains the reply identifier, the three two-byte multi-part fields,
 and the next portion of the requested data. The multi-part fields use
@@ -323,10 +320,11 @@ headers and trailers are not part of that data and are not counted in
 \emph{MpSizeTotal} or \emph{MpFragmentSize}.
 
 For example, a request for \code{0x0104} bytes starting at Offset \code{0x0100}
-produces \emph{MpSizeTotal} \code{0x0104}. With \code{0x0072} data bytes per
-reply, the three fragments have \emph{MpOffset} values \code{0x0000},
-\code{0x0072}, and \code{0x00E4}, and sizes \code{0x0072}, \code{0x0072},
-and \code{0x0020}.
+produces \emph{MpSizeTotal} \code{0x0104}. With a 128-byte OSDP~2.2 Secure
+Channel frame limit and a CRC, each reply carries up to \code{0x0069} data
+bytes. The three fragments have \emph{MpOffset} values \code{0x0000},
+\code{0x0069}, and \code{0x00D2}, and sizes \code{0x0069}, \code{0x0069},
+and \code{0x0032}.
 
 For an empty success, the PD \textbf{SHALL} return one \texttt{osdp\_PIVGETDATAR}
 with all three multi-part fields zero and no data bytes.
@@ -336,7 +334,7 @@ applies only when \emph{MpSizeTotal} is nonzero.
 For a nonempty result, delivery completes when the distinct accepted fragment lengths
 sum to \emph{MpSizeTotal}. Normal OSDP retransmission rules apply: replaying a
 reply does not advance the data offset or execute the card operation again.
-The ACU \textbf{SHALL} discard partial data on cancellation or the OSDP~3.0
+The ACU \textbf{SHALL} discard partial data on cancellation or the Enhanced PIV
 early-termination indication (zero fragment size and offset at or beyond total).
 That indication is not successful completion of a nonempty transfer.
 
@@ -346,7 +344,7 @@ PD error codes are carried in \texttt{osdp\_PIVERROR} using two-byte codes
 (least-significant byte first). The common PD codes remain available:
 \code{0x0001} (smart-card error),
 \code{0x0002} (smart-card timeout), \code{0x0004} (required TLV missing),
-\code{0x0005} (invalid parameter), \code{0x0006} (Secure Channel~3.0 required),
+\code{0x0005} (invalid parameter), \code{0x0006} (eligible OSDP Secure Channel required),
 \code{0x0007} (invalid multi-part transfer),
 \code{0x0008} (multi-part fragment out of sequence), and
 \code{0x0009} (multi-part fragment out of bounds).
@@ -388,50 +386,123 @@ including invalid OSDP parameters, missing trust anchors, timeouts, card
 removal, and failed verification of a protected response. A success status
 from an earlier credential command \textbf{SHALL NOT} be attached to a later failure.
 
-\subsection{Updated Function Codes}
+\subsection{Enhanced PIV Discovery}\label{sec:piv-discovery}
 
-\subsubsection{Function Code 12 – Smart Card Support}
+The ACU \textbf{SHALL} establish the Secure Channel in
+Section~\ref{sec:osdp-secure-channel} for the addressed PD. It may use the
+base capability request before establishing the channel where the PD permits
+it. A refusal of a clear capability request does not establish whether the
+PD supports Enhanced PIV.
 
-Function Code~12 advertises smart-card transport capabilities and profile support at the PD. The compliance byte uses the following bit assignments:
+The ACU \textbf{SHALL} send \texttt{osdp\_CAP} with request value
+\code{0x02} over that channel. The value is tentative and requires
+allocation. The reply is \texttt{osdp\_PDCAP}. The PD
+\textbf{SHALL} retain the base CAP and PDCAP formats and meanings for
+the base request values. On a supported protected \code{0x02} request, the
+PD \textbf{SHALL} return the base capability records with the profile
+definitions below for Function Codes~12 through~15, followed by the
+Function Code~17 record. It \textbf{SHALL} limit the frame to 128 octets until
+the receive limits have been exchanged. Both capability views report
+the same downstream reader count.
+
+Each capability record contains three octets: Function Code, Compliance
+Level and Number of. The ACU \textbf{SHALL} require complete records,
+with each Function Code occurring at most once, and valid receive limits
+in Function Codes~10 and~11. For Enhanced PIV, Function Code~12 \textbf{SHALL} set mask \code{0x04}
+and Function Code~17 \textbf{SHALL} identify a supported revision and at least one
+supported Data Model. Dependent flags \textbf{SHALL} satisfy the conditions stated
+below. The ACU \textbf{SHALL} leave Enhanced PIV disabled for this PD when
+the response is missing, invalid, or indicates an unsupported revision.
+An ordinary PDCAP without the revision record does not enable Enhanced PIV.
+For example, the record \HexBytes{0C0400} advertises Enhanced PIV and
+\HexBytes{110101} advertises revision 1 with Data Model PIV.
+
+The ACU \textbf{SHALL} exchange the applicable receive limits and obtain the
+protected acknowledgement of enablement specified in
+Paragraph~\ref{sec:piv-profile-control} before sending any other Enhanced PIV
+command. The capability records, limits and enablement belong to the addressed
+PD and the Secure Channel in which they were exchanged. The ACU \textbf{SHALL} repeat
+discovery after session replacement. The ACU \textbf{SHALL NOT} use a
+broadcast address for Enhanced PIV discovery, enablement or operation.
+The ACU \textbf{SHALL} use only the advertised PIV or TWIC models,
+commands and options. The ACU \textbf{MAY} use CAC or a private-use model
+for commanded operation if both endpoints have been configured for that model
+in advance. Function Code~17 does not advertise those models.
+A PD \textbf{SHALL} reject an unsupported command with base NAK \code{0x03},
+or an unsupported command option with base NAK \code{0x09}.
+
+\subsubsection{Function Code 12 -- Smart Card Support}
+
+For the Enhanced capability reply, Function Code~12 uses the flags in
+Table~\ref{tab:function-code-12-flags}. The Number of field \textbf{SHALL} be
+\code{0x00}. Bits not listed are reserved and \textbf{SHALL} be transmitted as zero.
 
 \input{tables/function-code-12}
 
-Bits not listed are reserved and \textbf{SHALL} be transmitted as zero.
+\subsubsection{Function Code 13 -- Reader Interfaces}
 
-\subsubsection{Function Code 13 – Reader Interfaces}
-
-OSDP~2.2 defined Function Code~13 as a reader count indicator with a compliance byte fixed at \code{0x00}. Enhanced PIV-capable PDs \textbf{SHALL} continue to populate the reader count field, but they MAY set bits within the compliance byte to advertise the downstream credential technologies they expose. A value of \code{0x00} remains valid and retains the original OSDP~2.2 meaning of “interface presence unspecified.”
-
-When a PD reports specific interfaces, it \textbf{SHALL} encode the compliance byte using the flags in Table~\ref{tab:function-code-13-flags}. The reader count byte continues to report the number of attached credential interfaces.
+In a base reply, the PD uses the compliance value required by the base
+version. In an Enhanced capability reply, the PD reports its interfaces
+using Table~\ref{tab:function-code-13-flags}. The Number of field is the
+number of downstream readers in either view. A reader that offers two
+credential interfaces counts as one reader.
 
 \begin{ValueDescriptionTable}{Function Code 13 Compliance Flags}{Mask}
   \label{tab:function-code-13-flags}
   \ValueDescriptionRow{0x01}{PD presents a contact card interface (ISO~7816 or equivalent).}
   \ValueDescriptionRow{0x02}{PD presents a high-frequency contactless credential interface (13.56~MHz NFC).}
   \ValueDescriptionRow{0x04}{PD presents a low-frequency credential interface (approximately 125~kHz prox).}
-  \ValueDescriptionRow{0x08}{PD supports credential Secure Messaging and Virtual Contact Interface (VCI) for applicable interfaces and modes.}
   \ValueDescriptionRow{0x10}{PD presents a Bluetooth credential interface.}
   \ValueDescriptionRow{0x20}{PD presents a barcode credential interface.}
   \ValueDescriptionRow{0x40}{PD presents an ultra-high-frequency credential interface (UHF/RAIN RFID).}
 \end{ValueDescriptionTable}
 \noindent All other bits are reserved for future use and \textbf{SHALL} be transmitted as zero.
 
+PIVMODE's global and per-entry interface masks select permitted interfaces
+(Paragraph~\ref{sec:pivmode}). Function Code~17 advertises support for
+credential Secure Messaging and Virtual Contact Interface (VCI).
+
 \subsubsection{Function Code 14 – Biometric Support}
 
-Function Code~14 remains backward compatible with OSDP~2.2. A compliance value of \code{0x00}, \code{0x01}, \code{0x02}, or \code{0x03} retains its original meaning and indicates that the PD does not support the OSDP~3.0 biometric command set. Devices that support the enhanced commands \textbf{SHALL} set Bit~7 (\code{0x80}). When Bit~7 is asserted, the remaining bits of the compliance byte are interpreted as a capability bitfield. Bits not explicitly defined in Table~\ref{tab:function-code-14-flags} are reserved and \textbf{SHALL} be transmitted as zero.
+In an Enhanced capability reply, the PD \textbf{SHALL} set bit~7
+(\code{0x80}) if it supports PIVBIOMATCH. With bit~7 set, the Compliance
+Level uses Table~\ref{tab:function-code-14-flags} and includes at least
+one biometric capability. With bit~7 clear, the field retains the base
+meaning and declares no Enhanced biometric operation. The Number of
+field \textbf{SHALL} be \code{0x00}. Reserved bits \textbf{SHALL} be transmitted as zero.
 
 \input{tables/function-code-14}
 
 \subsubsection{Function Code 15 -- Secure PIN Entry Support}
 
-For a PD advertising Enhanced PIV (Function Code~12 bit~\code{0x04}),
-Function Code~15's compliance byte is the bitmask below. Values \code{0x00}
-and \code{0x01} retain their OSDP~2.2 Appendix~B.16 meanings: no SPE support
-and legacy SPE support, respectively. The ACU \textbf{SHALL} confirm Enhanced
-PIV support before interpreting the additional bits.
+In an Enhanced capability reply, Function Code~15 uses the flags in
+Table~\ref{tab:function-code-15-flags}. The Number of field \textbf{SHALL} be
+\code{0x00}. Values \code{0x00} and \code{0x01} retain their base meanings.
 
 \input{tables/function-code-15}
 
 Bit \code{0x04} requires bit \code{0x02}. Other bits are reserved and
 \textbf{SHALL} be transmitted as zero. Auto Execute begins only after the
 ACU arms it using PIVSPE, as specified in the command definition.
+
+\subsubsection{Function Code 17 -- Enhanced PIV Revision}
+
+Function Code~17 (wire value \code{0x11}, tentative) is included only in the
+Enhanced capability reply. The Compliance Level reports the supported wire
+revision. This specification defines revision \code{0x01}. The Number of field
+contains the flags in Table~\ref{tab:function-code-17-flags}. The PD
+\textbf{SHALL} advertise at least one Data Model and set reserved bits
+to zero. Function Code~12 mask \code{0x10} requires Data Model TWIC. A PD that
+advertises Auto and only the TWIC Data Model \textbf{SHALL} also set that mask.
+The TWIC biometric and Mode~4 flags advertise protocol support. The
+conformance requirements in Subsection~\ref{sec:pivauto-twic} still apply.
+
+\begin{ValueDescriptionTable}{Function Code 17 Enhanced PIV Feature Flags}{Mask}
+  \label{tab:function-code-17-flags}
+  \ValueDescriptionRow{0x01}{PD supports Data Model PIV.}
+  \ValueDescriptionRow{0x02}{PD supports Data Model TWIC.}
+  \ValueDescriptionRow{0x04}{PD supports PIVPUTDATA.}
+  \ValueDescriptionRow{0x08}{PD supports credential SM, VCI, SM diagnostics, trust-anchor management and PIVXMITPAIRING on applicable interfaces.}
+  \ValueDescriptionRow{0x10}{PD supports TWIC off-card biometric comparison and PIVLOADTPK. Requires Data Model TWIC and Enhanced off-card fingerprint or facial capability in Function Code~14.}
+  \ValueDescriptionRow{0x20}{PD supports TWIC Mode~4. Requires mask \code{0x10}, TWIC Auto and Enhanced off-card fingerprint support.}
+\end{ValueDescriptionTable}

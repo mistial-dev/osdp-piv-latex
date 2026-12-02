@@ -4,16 +4,15 @@
 These examples follow the preparation and PIN-verification flows in
 Subsection~\ref{sec:credential-sm-flow}. A simulated ACU sends complete OSDP
 packets to a simulated PD. The PD replays existing card captures and reports
-the resulting credential state. These examples omit OSDP Secure Channel~3.0 for
-clarity; the test harness assumes that the OSDP Secure Channel~3.0 authorization
+the resulting credential state. These examples omit OSDP Secure Channel protection
+for clarity. The test harness assumes that Section~\ref{sec:osdp-secure-channel}
 requirements are satisfied.
 
 The contact and contactless card01 captures supply the card commands and
 replies. The verifier checks the CVC signature against an existing trust anchor,
 recomputes SM key establishment, and checks protected command and response
 MACs and encryption. The replay retains intervening captured exchanges so the
-session counters and MAC chains remain intact. Those intervening exchanges
-preserve the original card session. The card captures include earlier
+session counters and MAC chains remain intact. The card captures include earlier
 provisioning and data-read commands; those commands impose no additional
 requirements on automatic card preparation. The examples replay recorded
 sessions; no connected card is used.

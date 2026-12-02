@@ -1,14 +1,15 @@
 # CRAUTH format and completion examples
 
-The command remains 0xA5. The OSDP 3.0 logical request is:
+The command remains 0xA5. The Enhanced PIV logical request is:
 
 `FF | Algorithm | Key Reference | Challenge`
 
 Multipart total, offset, and size count every byte of this record. The first
 fragment in the success example contains only FF; Algorithm and Key Reference
 follow in the second fragment. The marker is removed before constructing the
-credential command. A first byte other than FF identifies the old form, which
-the bounded new-only PD model rejects. Legacy command execution is outside this model.
+credential command. These examples assume Enhanced PIV is already enabled.
+The PD rejects a missing FF marker with NAK 0x09. Use the active profile to
+select the command format.
 
 The success reuses the card04 contactless SM capture's P-256 challenge and
 complete response template. It assumes credential SM is already established.

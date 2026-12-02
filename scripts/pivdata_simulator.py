@@ -19,10 +19,10 @@ def getdata_format(data):
     if not data or data[0] != 0xA3:
         raise PIVError(0x0005, "not a GET DATA command")
     size = len(data) - 1
-    if size == 5:
+    if size in (5, 6):
         return "2.2"
     if 7 <= size <= 12:
-        return "3.0"
+        return "enhanced"
     raise PIVError(0x0005, "invalid GET DATA length")
 
 
@@ -173,13 +173,15 @@ def decode_frame(packet):
 class Peripheral:
     """One staged snapshot, with exact retransmission replay and explicit abort."""
     def __init__(self, objects=None, error=None, address=1, resource_limit=65535,
-                 delay_polls=0, status_word=None):
+                 delay_polls=0, status_word=None, *, legacy_replies=None, enhanced_enabled=True):
         self.objects = objects or {}
         self.error = error
         self.address = address
         self.resource_limit = resource_limit
         self.delay_polls = delay_polls
         self.status_word = status_word
+        self.legacy_replies = legacy_replies
+        self.enhanced_enabled = enhanced_enabled
         self.pending = None
         self.position = 0
         self.previous = None
@@ -221,6 +223,18 @@ class Peripheral:
                     self.pending = None
         elif self.pending is not None:
             answer = b"\x41\x09"  # Reject interleaving without destroying the snapshot.
+        elif payload[0] == 0xA3 and not self.enhanced_enabled:
+            if self.legacy_replies is None:
+                answer = b"\x41\x03"
+            elif len(payload) not in (6, 7):
+                answer = b"\x41\x02"
+            else:
+                # The fixture supplies bytes selected by the base version's rules.
+                self.pending = self.legacy_replies.get(payload)
+                self.position = 0
+                answer = b"\x40" if self.pending is not None else b"\x41\x02"
+        elif payload[0] == 0xA3 and not 8 <= len(payload) <= 13:
+            answer = b"\x41\x02"
         elif payload[0] == 0xA3:
             try:
                 request = Request.decode(payload)

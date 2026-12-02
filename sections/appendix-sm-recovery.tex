@@ -28,13 +28,17 @@ public key and the IIN derived from that certificate's subjectKeyIdentifier.
 The ACU loads an anchor only after these checks succeed.
 An IIN match alone provides no authorization to trust a certificate.
 
-After the load succeeds, the ACU reapplies the PIVMODE configuration. The PD
+After the polled trust-anchor inventory confirms the load, the ACU reapplies
+the application and interface settings in PIVMODE with a fresh Series and
+Challenge Derivation Key. The PD
 starts a new attempt, establishes SM, and reports Result \code{0x05}, Detail
-\code{0x01} (pairing code required). The ACU sends PIVXMITPAIRING and waits for
-CARDSTATUSR with security status \code{0x01} (SM and VCI established).
-The ACU then sends PIVSPE Mode \code{0x01}, with Auto Execute clear, to collect
-and verify the PIN. After successful verification, the ACU reads the PIV
-Authentication certificate (Object Identifier \code{0x5FC105}) and uses CRAUTH
+\code{0x01} (pairing code required). The ACU sends PIVXMITPAIRING with the
+Presentation Identifier from that PIVSTATUS. It waits for CARDSTATUSR with
+the same identifier and security status \code{0x01} (SM and VCI established).
+The ACU then sends PIVSPE Mode \code{0x01} with the same identifier and Auto
+Execute clear to collect and verify the PIN. After successful verification,
+the ACU reads the PIV Authentication certificate (Object Identifier
+\code{0x5FC105}) and uses CRAUTH
 with key \code{0x9A} and a fresh challenge. Certificate and challenge-response
 validation remain the ACU's responsibility.
 

@@ -26,6 +26,21 @@ def braced(text, pos):
 
 def clean_column_specs(text):
     """Keep diff markup in table cells, where LaTeX permits it."""
+    # latexdiff splits a renamed table's opening command before its column spec.
+    # Rejoin the arguments and keep the old and new titles visible.
+    renamed_table = re.compile(
+        r"\\DIFdelbegin %DIFDELCMD < \\begin\{SimpleTable\}\{([^{}]+)\}\{(\d+)\}\n"
+        r"%DIFDELCMD <[^\n]*\n"
+        r"\\DIFdelend \\DIFaddbegin \\begin\{SimpleTable\}\{([^{}]+)\}\{\2\}"
+        r"\s*\\DIFaddend\s*"
+    )
+
+    def merge_titles(match):
+        old_title, count, new_title = match.groups()
+        title = rf"\protect\DIFdel{{{old_title}}} \protect\DIFadd{{{new_title}}}"
+        return rf"\begin{{SimpleTable}}{{{title}}}{{{count}}}" + "\n  "
+
+    text = renamed_table.sub(merge_titles, text)
     edits = []
     for match in re.finditer(r"\\begin\{SimpleTable\}", text):
         pos = match.end()
@@ -41,6 +56,17 @@ def clean_column_specs(text):
     for start, end, spec in reversed(edits):
         text = text[:start] + spec + text[end:]
     return text
+
+
+def restore_deleted_value_rows(text):
+    """Keep both cells of a deleted value-description row in their columns."""
+    return re.sub(
+        r"(\\DIFdelbegin \\DIFdel\{[^{}\n]+\})%DIFDELCMD < & %%%\n"
+        r"(\\DIFdel\{[^{}\n]+\})%DIFDELCMD < (\\\\\\hline)\n"
+        r"%DIFDELCMD < %%%\n\\DIFdelend",
+        r"\1\\DIFdelend & \\DIFdelbegin \2\\DIFdelend \3",
+        text,
+    )
 
 
 def expand(text):
@@ -81,4 +107,5 @@ if __name__ == "__main__":
     clean = sys.argv[1:2] == ["--clean-column-specs"]
     for name in sys.argv[2:] if clean else sys.argv[1:]:
         path = Path(name)
-        path.write_text((clean_column_specs if clean else expand)(path.read_text()))
+        text = path.read_text()
+        path.write_text(restore_deleted_value_rows(clean_column_specs(text)) if clean else expand(text))

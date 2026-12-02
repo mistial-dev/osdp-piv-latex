@@ -78,14 +78,32 @@ class SelectionTests(unittest.TestCase):
 
 
 class WireTests(unittest.TestCase):
+    def test_dual_format_routes_legacy_fields_to_legacy_backend(self):
+        legacy = bytes.fromhex("A35FC1023001")
+        corrected = bytes.fromhex("A35FC102300100")
+        enhanced = Request(bytes.fromhex("5FC102"))
+        pd = Peripheral({enhanced.object_id: bytes.fromhex("5300")},
+                        legacy_replies={legacy: b"legacy selection", corrected: b"corrected selection"})
+        for request, enabled, expected in ((legacy, False, b"legacy selection"),
+                                           (corrected, False, b"corrected selection"),
+                                           (enhanced, True, bytes.fromhex("5300"))):
+            pd.enhanced_enabled = enabled
+            acu = Controller(request)
+            # The fixture resets the link sequence between controller instances.
+            pd.sequence = pd.previous = pd.previous_reply = None
+            while not acu.done:
+                acu.receive(pd.exchange(acu.command))
+            self.assertEqual(acu.data, expected)
+
     def test_format_classification_uses_disjoint_lengths(self):
         self.assertEqual(getdata_format(bytes.fromhex("A35FC1023000")), "2.2")
         for identifier in (b"\x7e", bytes.fromhex("7F61"), bytes.fromhex("5FC102")):
             for tag in (b"", b"\x30", bytes.fromhex("5F2F"), bytes.fromhex("5F8101")):
                 request = Request(identifier, tag).encode()
-                self.assertEqual(getdata_format(request), "3.0")
+                self.assertEqual(getdata_format(request), "enhanced")
                 self.assertEqual(Request.decode(request).encode(), request)
-        for size in (0, 1, 2, 3, 4, 6, 13):
+        self.assertEqual(getdata_format(bytes.fromhex("A35FC102300000")), "2.2")
+        for size in (0, 1, 2, 3, 4, 13):
             with self.assertRaises(PIVError):
                 getdata_format(b"\xa3" + bytes(size))
         with self.assertRaises(PIVError):
@@ -193,7 +211,7 @@ class WireTests(unittest.TestCase):
 
     def test_invalid_request_async_error(self):
         pd = Peripheral()
-        self.assertEqual(decode_frame(pd.exchange(frame(b"\xa3\x00", 1)))[2], b"\x40")
+        self.assertEqual(decode_frame(pd.exchange(frame(bytes.fromhex("A3037E0000000000"), 1)))[2], b"\x40")
         self.assertEqual(decode_frame(pd.exchange(frame(b"\x60", 2)))[2], b"\x8a\x05\x00")
 
     def test_controller_delay_error_and_status_word(self):
@@ -236,12 +254,11 @@ class WireTests(unittest.TestCase):
             self.assertEqual(acu.error, error)
             self.assertEqual(acu.data, b"")
 
-    def test_osdp30_rejects_old_five_byte_getdata_payload(self):
-        pd = Peripheral()
-        acu = Controller(bytes.fromhex("A35FC1023000"))
-        while not acu.done:
-            acu.receive(pd.exchange(acu.command))
-        self.assertEqual(acu.error, 0x0005)
+    def test_enhanced_rejects_base_getdata_without_queuing_error(self):
+        for request in (bytes.fromhex("A35FC1023000"), bytes.fromhex("A35FC102300000")):
+            pd = Peripheral()
+            self.assertEqual(decode_frame(pd.exchange(frame(request, 1)))[2], b"\x41\x02")
+            self.assertEqual(decode_frame(pd.exchange(frame(b"\x60", 2)))[2], b"\x40")
 
     def test_maximum_multipart_transfer(self):
         data = b"\x53\x82\xff\xfb" + bytes(65531)

@@ -9,20 +9,18 @@ from pathlib import Path
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives import cmac, hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa, utils
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateNumbers, RSAPublicNumbers
+from cryptography.hazmat.primitives.ciphers import algorithms
 from cryptography.hazmat.primitives.serialization import pkcs12
-
-try:
-    from Crypto.Hash import KMAC256
-except ModuleNotFoundError:
-    from Cryptodome.Hash import KMAC256
 
 
 PIV_AID = bytes.fromhex("A000000308000010000100")
-PIV_AUTO_KDK_CUSTOMIZATION = b"OSDP-PIV-AUTO-KDK-v1"
-PIV_AUTO_CHALLENGE_CUSTOMIZATION = b"OSDP-PIV-AUTO-CHALLENGE-v1"
+PIV_AUTO_TEMPLATE_PREFIX = b"OSDP-PIV-AUTO\x02"
+PIV_AUTO_CHALLENGE_LABEL = b"OSDP-PIV-AUTO-CHALLENGE-v2"
+TWIC_AUTO_TEMPLATE_PREFIX = b"OSDP-TWIC-AUTO\x01"
+TWIC_AUTO_CHALLENGE_LABEL = b"OSDP-TWIC-AUTO-CHALLENGE-v1"
 
 
 class Operation(str, Enum):
@@ -66,11 +64,11 @@ PROFILES: dict[str, PivProfile] = {
     ),
     "9a-rsa3072": PivProfile(
         "9a-rsa3072", "PIV Authentication RSA-3072", 0x05, 0x9A, Operation.AUTHENTICATE,
-        "rsa3072", "sha384", 384, 384, True, True, "Generated-card coverage",
+        "rsa3072", "sha256", 384, 384, True, True, "Generated-card coverage",
     ),
     "9e-rsa3072": PivProfile(
         "9e-rsa3072", "Card Authentication RSA-3072", 0x05, 0x9E, Operation.AUTHENTICATE,
-        "rsa3072", "sha384", 384, 384, True, True, "Generated-card coverage",
+        "rsa3072", "sha256", 384, 384, True, True, "Generated-card coverage",
     ),
     "9a-ecp256": PivProfile(
         "9a-ecp256", "PIV Authentication ECC P-256", 0x11, 0x9A, Operation.AUTHENTICATE,
@@ -104,50 +102,44 @@ INFORMATIVE_LEGACY_PROFILE_IDS = [
 ]
 
 
-def derive_piv_auto_kdk(sc2_session_keys: bytes) -> bytes:
-    """Derive the 32-byte PIV Auto KDK from concatenated SC2 session keys."""
-    if len(sc2_session_keys) != 48:
-        raise ValueError("SC2 session-key material must be S-ENC || S-MAC1 || S-MAC2 (48 bytes)")
-    kmac = KMAC256.new(
-        key=sc2_session_keys,
-        data=b"",
-        mac_len=32,
-        custom=PIV_AUTO_KDK_CUSTOMIZATION,
-    )
-    return kmac.digest()
+def validate_challenge_key(key: bytes) -> None:
+    if len(key) != 32 or key == bytes(32):
+        raise ValueError("Challenge Derivation Key must be 32 bytes and must not be all zeroes")
 
 
-def derive_piv_auto_challenge(piv_auto_kdk: bytes, template: bytes, length: int) -> bytes:
-    """Derive a PIV Auto challenge digest from the PIV Auto KDK."""
-    if len(piv_auto_kdk) != 32:
-        raise ValueError("PIV Auto KDK must be 32 bytes")
-    if length not in {32, 48}:
-        raise ValueError("PIV Auto challenge digest length must be 32 or 48 bytes")
-    kmac = KMAC256.new(
-        key=piv_auto_kdk,
-        data=template,
-        mac_len=length,
-        custom=PIV_AUTO_CHALLENGE_CUSTOMIZATION,
-    )
-    return kmac.digest()
+def _derive_auto_message(key: bytes, label: bytes, template: bytes, length: int) -> bytes:
+    """Derive a challenge using SP 800-108 counter-mode AES-CMAC."""
+    validate_challenge_key(key)
+    fixed_input = label + b"\x00" + template + (8 * length).to_bytes(4, "big")
+    blocks = []
+    for counter in range(1, (length + 15) // 16 + 1):
+        mac = cmac.CMAC(algorithms.AES(key))
+        mac.update(counter.to_bytes(4, "big") + fixed_input)
+        blocks.append(mac.finalize())
+    return b"".join(blocks)[:length]
 
 
-def derive_twic_aca_challenge(piv_auto_kdk: bytes, template: bytes) -> bytes:
+def derive_piv_auto_challenge(key: bytes, template: bytes) -> bytes:
+    """Derive the 32-byte PIV Auto message before the profile's hash."""
+    if len(template) != 65 or not template.startswith(PIV_AUTO_TEMPLATE_PREFIX):
+        raise ValueError("PIV Auto requires the 65-byte version 2 context")
+    return _derive_auto_message(key, PIV_AUTO_CHALLENGE_LABEL, template, 32)
+
+
+def derive_twic_aca_challenge(key: bytes, template: bytes) -> bytes:
     """Derive the proposed 127-byte TWIC ACA challenge message."""
-    if len(piv_auto_kdk) != 32:
-        raise ValueError("PIV Auto KDK must be 32 bytes")
-    if len(template) != 97 or template[:14] != b"OSDP-PIV-AUTO\x01":
-        raise ValueError("TWIC ACA requires the 97-byte Auto template")
-    if template[22:47] == bytes(25) or template[47:63] != bytes(16):
-        raise ValueError("TWIC ACA requires certified FASC-N and zero UUID")
-    if template[63] != 0x9E or template[64] not in (0x07, 0x14):
+    if len(template) != 50 or not template.startswith(TWIC_AUTO_TEMPLATE_PREFIX):
+        raise ValueError("TWIC ACA requires its 50-byte version 1 context")
+    if template[23:48] == bytes(25):
+        raise ValueError("TWIC ACA requires certified FASC-N")
+    if template[48] != 0x9E or template[49] not in (0x07, 0x14):
         raise ValueError("TWIC ACA requires 9E with RSA-2048 or P-384")
-    return KMAC256.new(
-        key=piv_auto_kdk,
-        data=template,
-        mac_len=127,
-        custom=b"OSDP-TWIC-AUTO-CHALLENGE-v1",
-    ).digest()
+    return _derive_auto_message(key, TWIC_AUTO_CHALLENGE_LABEL, template, 127)
+
+
+def twic_aca_context(series: int, sequence: int, fascn: bytes, algorithm: int) -> bytes:
+    return (TWIC_AUTO_TEMPLATE_PREFIX + series.to_bytes(4, "little")
+            + sequence.to_bytes(4, "little") + fascn + bytes([0x9E, algorithm]))
 
 
 def encode_len(length: int) -> bytes:
@@ -209,19 +201,44 @@ def children(data: bytes) -> list[tuple[bytes, bytes, bytes]]:
 
 
 def select_piv_apdu() -> bytes:
-    return b"\x00\xA4\x04\x00" + bytes([len(PIV_AID)]) + PIV_AID + b"\xFF"
+    return b"\x00\xA4\x04\x00" + bytes([len(PIV_AID)]) + PIV_AID + b"\x00"
 
 
-def get_data_apdu(object_tag: bytes) -> bytes:
+def get_data_apdu(object_tag: bytes, *, le: int = 0) -> bytes:
+    """Build a short read, using positive Le only for a compatible TWIC route."""
+    if not 0 <= le <= 255:
+        raise ValueError("short Le must be one byte")
     data = encode_tlv(0x5C, object_tag)
-    return b"\x00\xCB\x3F\xFF" + bytes([len(data)]) + data + b"\xFF"
+    return b"\x00\xCB\x3F\xFF" + bytes([len(data)]) + data + bytes([le])
 
 
-def get_response_apdu(sw2: int) -> bytes:
-    """Request a continuation with an explicit short length capped at 255."""
+def get_response_apdu(sw2: int, *, nexgen_zero_le_quirk: bool = False) -> bytes:
+    """Encode a 61xx continuation for the selected application route."""
     if not 0 <= sw2 <= 255:
         raise ValueError("SW2 must be one byte")
-    return b"\x00\xC0\x00\x00" + bytes([min(sw2 or 256, 255)])
+    le = 0xFF if sw2 == 0 and nexgen_zero_le_quirk else sw2
+    return b"\x00\xC0\x00\x00" + bytes([le])
+
+
+def correct_read_le(apdu: bytes, sw2: int, *, response_has_data: bool = False) -> bytes:
+    """Encode one 6Cxx retry of an ordinary short read.
+
+    A caller must establish the 6Cxx status and enforce a one-retry limit.
+    This exception applies only to unprotected reads.
+    """
+    if not 0 <= sw2 <= 255 or response_has_data:
+        raise ValueError("6Cxx correction requires a one-byte length and no response data")
+    if len(apdu) < 5 or apdu[0] != 0x00:
+        raise ValueError("6Cxx correction requires an ordinary short APDU")
+    if apdu[1] == 0xC0:
+        valid = len(apdu) == 5
+    elif apdu[1] == 0xCB:
+        valid = apdu[4] > 0 and len(apdu) == 6 + apdu[4]
+    else:
+        valid = False
+    if not valid:
+        raise ValueError("6Cxx correction only applies to GET DATA or GET RESPONSE")
+    return apdu[:-1] + bytes([sw2])
 
 
 def verify_pin_apdu(pin: str, reference: int = 0x80) -> bytes:
@@ -235,7 +252,11 @@ def dynamic_auth_template(input_value: bytes, *, input_tag: int = 0x81) -> bytes
     return encode_tlv(0x7C, encode_tlv(0x82, b"") + encode_tlv(input_tag, input_value))
 
 
-def general_authenticate_apdu(profile: PivProfile, input_value: bytes, *, cla: int = 0x00, le: int | None = 0xFFFF) -> bytes:
+def general_authenticate_apdu(profile: PivProfile, input_value: bytes, *, cla: int = 0x00, le: int | None = 0) -> bytes:
+    if le not in (None, 0):
+        raise ValueError("GENERAL AUTHENTICATE Le must be absent or zero")
+    if cla & 0x10 and le is not None:
+        raise ValueError("intermediate command fragment must omit Le")
     input_tag = 0x85 if profile.operation is Operation.KEY_AGREEMENT else 0x81
     data = dynamic_auth_template(input_value, input_tag=input_tag)
     if len(data) <= 255:
@@ -243,10 +264,8 @@ def general_authenticate_apdu(profile: PivProfile, input_value: bytes, *, cla: i
     else:
         apdu = bytes([cla, 0x87, profile.algorithm_id, profile.key_ref, 0x00]) + len(data).to_bytes(2, "big") + data
     if le is not None:
-        if not 1 <= le <= 0xFFFF:
-            raise ValueError("response length must be explicit and nonzero")
         width = 1 if len(data) <= 255 else 2
-        apdu += min(le, 0xFF if width == 1 else 0xFFFF).to_bytes(width, "big")
+        apdu += bytes(width)
     return apdu
 
 
@@ -291,6 +310,8 @@ def parse_dynamic_auth_response(response: bytes) -> dict[str, bytes]:
 
 
 def chunk_command_apdu(apdu: bytes, *, max_data: int = 255) -> list[bytes]:
+    if not 1 <= max_data <= 255:
+        raise ValueError("short APDU chunks must contain 1 to 255 data bytes")
     parsed = parse_general_authenticate_apdu(apdu)
     data = parsed["data"]
     if len(data) <= max_data:
@@ -301,8 +322,8 @@ def chunk_command_apdu(apdu: bytes, *, max_data: int = 255) -> list[bytes]:
         piece = data[offset : offset + max_data]
         chunks.append(bytes([cla, 0x87, parsed["algorithm_id"], parsed["key_ref"], len(piece)]) + piece)
     if parsed["le"] is not None:
-        length = int.from_bytes(parsed["le"], "big") or 65536
-        chunks[-1] += bytes([min(length, 0xFF)])
+        length = int.from_bytes(parsed["le"], "big")
+        chunks[-1] += bytes([0 if length == 0 else min(length, 0xFF)])
     return chunks
 
 
@@ -314,24 +335,18 @@ def digest_algorithm(name: str) -> hashes.HashAlgorithm:
     raise ValueError(f"unsupported digest: {name}")
 
 
-def digest_info_prefix(name: str) -> bytes:
-    if name == "sha256":
-        return bytes.fromhex("3031300d060960864801650304020105000420")
-    if name == "sha384":
-        return bytes.fromhex("3041300d060960864801650304020205000430")
-    raise ValueError(f"unsupported digest: {name}")
-
-
-def emsa_pkcs1_v1_5_digest_block(digest: bytes, modulus_len: int, digest_name: str) -> bytes:
-    t = digest_info_prefix(digest_name) + digest
-    if len(t) + 11 > modulus_len:
+def emsa_pkcs1_v1_5_digest_block(digest: bytes, modulus_len: int) -> bytes:
+    if len(digest) != 32:
+        raise ValueError("RSA Auto authentication requires a 32-byte SHA-256 digest")
+    digest_info = bytes.fromhex("3031300d060960864801650304020105000420") + digest
+    if len(digest_info) + 11 > modulus_len:
         raise ValueError("encoded digest is too long for RSA modulus")
-    return b"\x00\x01" + (b"\xFF" * (modulus_len - len(t) - 3)) + b"\x00" + t
+    return b"\x00\x01" + (b"\xFF" * (modulus_len - len(digest_info) - 3)) + b"\x00" + digest_info
 
 
 def profile_input(profile: PivProfile, digest: bytes) -> bytes:
     if profile.key_type.startswith("rsa"):
-        return emsa_pkcs1_v1_5_digest_block(digest, profile.challenge_len, profile.digest_name)
+        return emsa_pkcs1_v1_5_digest_block(digest, profile.challenge_len)
     if len(digest) != profile.challenge_len and profile.operation is not Operation.KEY_AGREEMENT:
         raise ValueError(f"{profile.profile_id} expects {profile.challenge_len} bytes of digest/input")
     return digest

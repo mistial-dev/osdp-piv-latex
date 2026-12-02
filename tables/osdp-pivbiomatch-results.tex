@@ -1,14 +1,14 @@
 \begin{ValueDescriptionTable}{PIVBIOMATCH Result Codes}{Value}
   \label{tab:pivbiomatch-results}
   \ValueDescriptionRow{0x00}{Biometric match success (off-card match).}
-  \ValueDescriptionRow{0x01}{Biometric match timeout (no entry started).}
+  \ValueDescriptionRow{0x01}{Biometric acquisition or comparison timeout.}
   \ValueDescriptionRow{0x02}{Biometric match failed (no match).}
   \ValueDescriptionRow{0x03}{PIN verification required.}
-  \ValueDescriptionRow{0x04}{Credential removed during operation.}
+  \ValueDescriptionRow{0x04}{Credential absent, removed, or Presentation Identifier mismatch.}
   \ValueDescriptionRow{0x05}{PIN verification failed.}
   \ValueDescriptionRow{0x06}{PIN verification timeout.}
   \ValueDescriptionRow{0x07}{TPK unavailable or reference decryption failed (padding or decoded CBEFF structure).}
-  \ValueDescriptionRow{0x08}{Reserved (PD/credential errors are reported via \code{osdp_PIVERROR}).}
+  \ValueDescriptionRow{0x08}{Reserved for future use.}
   \ValueDescriptionRow{0x09}{On-card match success.}
   \ValueDescriptionRow{0x0A}{Biometric reference absent or empty.}
   \ValueDescriptionRow{0x0B}{Biometric reference contains no usable data for the requested comparison.}

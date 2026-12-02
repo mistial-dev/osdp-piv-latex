@@ -8,7 +8,7 @@
   \ValueDescriptionRow{0x05}{Required credential security condition is absent. Detail: \code{0x01} pairing code required; \code{0x02} PIN verification required; \code{0x03} required VCI unsupported; \code{0x04} multiple contactless credentials; \code{0x00} other unmet condition. Detail assignments are tentative.}
   \ValueDescriptionRow{0x06}{Credential GENERAL AUTHENTICATE operation failed. Detail is \code{0x00}; the Status Word field carries the credential failure status when available under the rules below.}
   \ValueDescriptionRow{0x07}{Signed response verification failed.}
-  \ValueDescriptionRow{0x08}{Timeout or PD internal failure before a definitive credential result was available.}
+  \ValueDescriptionRow{0x08}{Timeout or PD internal failure, including inability to report elapsed time or card transmit bit rate for an otherwise successful PIV proof.}
   \ValueDescriptionRow{0x09-0x7F}{Reserved for future standard result codes.}
   \ValueDescriptionRow{0x80-0xFF}{Private use.}
 \end{ValueDescriptionTable}

@@ -1,6 +1,28 @@
 \section*{Changelog}
 \addcontentsline{toc}{section}{Changelog}
 
+\subsubsection*{2026-12-02}
+\begin{itemize}
+  \item Enabled Enhanced PIV on OSDP~2.2 and~3.0 with a compliant Secure
+    Channel and deployment-specific keys. Added PDCAP discovery and PIVMODE
+    enablement per PD. Kept the base OSDP~2.2 command formats and removed
+    RSA-1024 from Enhanced CRAUTH.
+  \item Defined separate 32-byte PIV and 127-byte TWIC Auto challenges using
+    AES-256-CMAC and SHA-256, with SHA-384 for P-384 card authentication.
+    Required a fresh Challenge Derivation Key
+    in each Auto configuration and Resume. Added Data Model to PIVSTATUS and
+    defined TWIC Mode~4 checks. The TSA question remains whether the
+    card-command digest satisfies the 127-byte transmission requirement.
+  \item Set 16-byte AES challenges and restored PIV APDU response-length
+    rules, with a workaround for native NEXGEN and explicit contactless
+    T=CL transport. Defined protected multipart
+    limits, shared-bus polling, and card-presentation checks. Clarified
+    credential identity, CVC validation, and on-card biometric verification.
+  \item Updated simulator checks, fixtures, and worked examples. Tightened
+    prose and consolidated GENAUTH migration guidance. Validated the TWIC
+    fingerprint reference before matching and clarified the retry limit.
+\end{itemize}
+
 \subsubsection*{2026-11-11}
 \begin{itemize}
   \item Added TWIC Mode~2 Active Card Authentication as a PIV Auto profile, with a capability flag,
@@ -39,7 +61,9 @@
     Auto Execute. Simplified LOADTPK to a 16-byte key for one biometric operation in the current
     presentation, with unconditional key cleanup.
   \item Aligned PIVMODE's Bluetooth interface bit with Function Code~13 at \code{0x10}, and reserved
-    \code{0x08} in both global and per-entry masks.
+    \code{0x08} in PIVMODE global and per-entry interface masks.
+  \item Defined deterministic biometric response selection, clarified PIVMODE interface-mask
+    assignments, and specified TWIC Privacy Key reload and retry testing.
   \item Updated TWIC Part~4 to October 2026, corrected registration and operational citations, and
     added the 2026 EC384 technical advisories. Referenced 33~CFR~101.520 for authentication and
     validity checks. Corrected digest byte-size notation in the autonomous-PIV table.

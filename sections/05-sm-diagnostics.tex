@@ -10,7 +10,7 @@ in response to the diagnostic request.
 
 The PD acknowledges the request with \texttt{osdp\_ACK}, then returns
 \texttt{osdp\_CARDSTATUSR} on subsequent polls. Status Type \code{0x02} uses
-the OSDP~3.0 multi-part format in Table~\ref{tab:sm-diagnostic}.
+the Enhanced PIV multi-part format in Table~\ref{tab:sm-diagnostic}.
 Every diagnostic fragment \textbf{SHALL} contain Status Type \code{0x02}
 immediately after the reply code, followed by MpSizeTotal, MpOffset, and
 MpFragmentSize. Status Type identifies the layout before the ACU reads the
@@ -43,8 +43,8 @@ outcome unchanged. Before a setup attempt, the record has Outcome \code{0x00},
 Detail \code{0x00}, CVC Hash Present zero, and an all-zero CVC Hash.
 
 The ACU \textbf{SHALL} receive any pending PIV Auto result before requesting
-diagnostics. While a diagnostic reply is pending, the ACU sends only POLL
-or ABORT. A competing request receives \texttt{osdp\_NAK} \code{0x09}
+diagnostics. While a diagnostic reply is pending, the ACU shall send only
+POLL, retransmissions, or ABORT to that PD address. A competing request receives \texttt{osdp\_NAK} \code{0x09}
 (unable to process command). ABORT cancels the transfer with ACK. Credential
 removal during transfer terminates the transfer with \texttt{osdp\_PIVERROR}
 \code{0x1026} (credential absent or removed); the ACU discards any partial record.

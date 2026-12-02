@@ -13,8 +13,8 @@ from piv_auto_apdu import (
     PROFILES,
     PIV_AUTO_PROFILE_IDS,
     derive_piv_auto_challenge,
-    derive_piv_auto_kdk,
     chunk_command_apdu,
+    correct_read_le,
     general_authenticate_apdu,
     get_data_apdu,
     get_response_apdu,
@@ -58,13 +58,17 @@ class PivAutoApduTests(unittest.TestCase):
         )
 
     def test_pivmode_payload_encodes_complete_configuration(self):
-        entropy = bytes(range(32))
-        payload = build_pivmode_payload(7, 42, entropy)
-        self.assertEqual(len(payload), 48)
-        self.assertEqual(payload[:3], b"\x01\x01\x03")
-        self.assertEqual(payload[3:7], (7).to_bytes(4, "little"))
-        self.assertEqual(payload[7:11], (42).to_bytes(4, "little"))
-        self.assertEqual(payload[-5:], b"\x01\x03\x01\x03\x00")
+        challenge_key = bytes(range(32))
+        for key_ref in (0x9A, 0x9E):
+            payload = build_pivmode_payload(7, 42, challenge_key, key_ref)
+            self.assertEqual(len(payload), 49)
+            self.assertEqual(payload[:3], b"\x01\x01\x03")
+            self.assertEqual(payload[3:7], (7).to_bytes(4, "little"))
+            self.assertEqual(payload[7:11], (42).to_bytes(4, "little"))
+            self.assertEqual(payload[11:43], challenge_key)
+            self.assertEqual(payload[43:], b"\x01\x04\x01\x03\x00" + bytes([key_ref]))
+        with self.assertRaises(ValueError):
+            build_pivmode_payload(7, 42, challenge_key, 0x9C)
 
     def test_vciloada_payload_includes_metadata_in_total(self):
         anchor = b"\x7f\x50\x01\x00"
@@ -85,37 +89,54 @@ class PivAutoApduTests(unittest.TestCase):
         self.assertEqual(select_reader(["Reader A", "Reader B"], "Reader B"), "Reader B")
 
     def test_select_piv_apdu(self):
-        self.assertEqual(select_piv_apdu().hex().upper(), "00A404000BA000000308000010000100FF")
+        self.assertEqual(select_piv_apdu().hex().upper(), "00A404000BA00000030800001000010000")
 
-    def test_explicit_card_response_lengths(self):
+    def test_native_card_response_lengths(self):
         self.assertEqual(get_data_apdu(bytes.fromhex("5FC101")).hex().upper(),
-                         "00CB3FFF055C035FC101FF")
+                         "00CB3FFF055C035FC10100")
+        self.assertEqual(get_data_apdu(bytes.fromhex("E1"), le=0xFF).hex().upper(),
+                         "00CB3FFF035C01E1FF")
         for profile_id, width, length in [("9e-ecp384", 1, 0x3C),
                                          ("9e-rsa2048", 2, 0x113),
                                          ("9e-rsa3072", 2, 0x193)]:
             profile = PROFILES[profile_id]
             digest = hashlib.new(profile.digest_name, b"explicit length").digest()
-            apdu = general_authenticate_apdu(profile, profile_input(profile, digest))
+            card_input = profile_input(profile, digest)
+            apdu = general_authenticate_apdu(profile, card_input)
             self.assertEqual(len(apdu), length)
-            self.assertEqual(parse_general_authenticate_apdu(apdu)["le"], b"\xFF" * width)
+            self.assertEqual(parse_general_authenticate_apdu(apdu)["le"], bytes(width))
+            self.assertEqual(general_authenticate_apdu(profile, card_input, le=None), apdu[:-width])
             with self.assertRaises(ValueError):
-                general_authenticate_apdu(profile, profile_input(profile, digest), le=0)
+                general_authenticate_apdu(profile, card_input, le=0xFF)
 
-    def test_get_response_recovers_more_than_255_bytes(self):
+    def test_get_response_recovers_more_than_255_bytes_on_both_routes(self):
+        for nexgen_quirk in (False, True):
+            self.check_get_response_recovers_more_than_255_bytes(nexgen_quirk)
+
+    def check_get_response_recovers_more_than_255_bytes(self, nexgen_quirk):
         pending = bytes(range(256)) + b"last chunk"
         received = bytearray()
         while pending:
             sw2 = len(pending) if len(pending) < 256 else 0
-            apdu = get_response_apdu(sw2)
+            apdu = get_response_apdu(sw2, nexgen_zero_le_quirk=nexgen_quirk)
             self.assertEqual(apdu[:4], bytes.fromhex("00C00000"))
-            self.assertGreater(apdu[-1], 0)
-            self.assertLessEqual(apdu[-1], 255)
-            count = apdu[-1]
+            self.assertEqual(apdu[-1], 0xFF if nexgen_quirk and sw2 == 0 else sw2)
+            count = apdu[-1] or 256
             received.extend(pending[:count])
             pending = pending[count:]
         self.assertEqual(bytes(received), bytes(range(256)) + b"last chunk")
-        self.assertEqual(get_response_apdu(0).hex().upper(), "00C00000FF")
-        self.assertEqual(get_response_apdu(1).hex().upper(), "00C0000001")
+
+    def test_6cxx_correction_is_limited_to_short_idempotent_commands(self):
+        for safe in (get_data_apdu(b"\x7e"), get_response_apdu(9)):
+            self.assertEqual(correct_read_le(safe, 0), safe[:-1] + b"\x00")
+            self.assertEqual(correct_read_le(safe, 9), safe[:-1] + b"\x09")
+            with self.assertRaises(ValueError):
+                correct_read_le(safe, 9, response_has_data=True)
+        for unsafe in (select_piv_apdu(), verify_pin_apdu("123456"), bytes.fromhex("00DB3FFF02E100"),
+                       bytes.fromhex("0CC0000009"),
+                       general_authenticate_apdu(PROFILES["9e-ecp256"], bytes(32))):
+            with self.assertRaises(ValueError):
+                correct_read_le(unsafe, 9)
 
     def test_verify_pin_apdu(self):
         self.assertEqual(verify_pin_apdu("123456").hex().upper(), "0020008008313233343536FFFF")
@@ -146,17 +167,18 @@ class PivAutoApduTests(unittest.TestCase):
         self.assertFalse(PROFILES["9a-rsa1024"].piv_auto)
         self.assertFalse(PROFILES["9e-rsa1024"].piv_auto)
 
-    def test_piv_auto_kdk_and_challenge_are_stable(self):
-        sc2_keys = bytes.fromhex(
-            "00112233445566778899AABBCCDDEEFF"
-            "102132435465768798A9BACBDCEDFE0F"
-            "FFEEDDCCBBAA99887766554433221100"
-        )
-        template = b"OSDP-PIV-AUTO\x01" + b"\x00" * 67
-        kdk = derive_piv_auto_kdk(sc2_keys)
-        challenge = derive_piv_auto_challenge(kdk, template, 32)
-        self.assertEqual(kdk.hex().upper(), "10FFA4469E902660BA4BEF8C917696848570B20531723D67ECD934A23BA4C89D")
-        self.assertEqual(challenge.hex().upper(), "E0CBA3FE6FFC4CEA31C055A9FDE80FCFC6A016AB165CE6D676F5659632BCC14E")
+    def test_piv_auto_challenge_matches_independent_openssl_cmac(self):
+        challenge_key = bytes(range(32))
+        template = b"OSDP-PIV-AUTO\x02" + bytes(51)
+        message = derive_piv_auto_challenge(challenge_key, template)
+        self.assertEqual(message.hex().upper(), "C3B688D43384B73982E6AC49470A28612785AF55D51FD96C6276320A246295DC")
+        self.assertEqual(hashlib.sha256(message).hexdigest().upper(),
+                         "6B435D3A32927874D9558CFAFB8D4E2D79FA7F2C8F220F76952FFAA14F047FF7")
+        for bad_key, bad_template in [(challenge_key[:-1], template), (bytes(32), template),
+                                       (challenge_key, template[:-1]),
+                                       (challenge_key, b"OSDP-PIV-AUTO\x01" + bytes(51))]:
+            with self.assertRaises(ValueError):
+                derive_piv_auto_challenge(bad_key, bad_template)
 
     def test_ecc_key_agreement_uses_exponentiation_tag_only_for_9d(self):
         input_value = b"\x04" + (b"\xAA" * 96)
@@ -186,13 +208,28 @@ class PivAutoApduTests(unittest.TestCase):
 
     def test_command_chunking_keeps_final_le(self):
         profile = PROFILES["9e-rsa3072"]
-        input_value = profile_input(profile, hashlib.sha384(b"challenge").digest())
+        digest = hashlib.sha256(b"challenge").digest()
+        input_value = profile_input(profile, digest)
         apdu = general_authenticate_apdu(profile, input_value)
         chunks = chunk_command_apdu(apdu, max_data=240)
         self.assertGreater(len(chunks), 1)
-        self.assertEqual(chunks[-1][-1], 0xFF)
+        self.assertEqual(chunks[-1][-1], 0x00)
+        self.assertEqual(len(chunks[0]), 5 + chunks[0][4])
+        self.assertEqual(len(chunks[-1]), 6 + chunks[-1][4])
         self.assertTrue(chunks[0][0] & 0x10)
         self.assertFalse(chunks[-1][0] & 0x10)
+
+    def test_rsa3072_authentication_uses_sha256_digestinfo(self):
+        digest = hashlib.sha256(b"challenge").digest()
+        digest_info = bytes.fromhex("3031300D060960864801650304020105000420") + digest
+        expected = b"\x00\x01" + b"\xff" * 330 + b"\x00" + digest_info
+        for profile_id in ("9a-rsa3072", "9e-rsa3072"):
+            with self.subTest(profile=profile_id):
+                profile = PROFILES[profile_id]
+                self.assertEqual(profile.digest_name, "sha256")
+                self.assertEqual(profile_input(profile, digest), expected)
+                with self.assertRaises(ValueError):
+                    profile_input(profile, hashlib.sha384(b"challenge").digest())
 
     def test_committed_yubikey_material_matches_manifest(self):
         material_dir = REPO_ROOT / "test-vectors" / "piv-auto-yubikey-material"
@@ -238,6 +275,10 @@ class PivAutoApduTests(unittest.TestCase):
         self.assertNotIn("generated_at", report["summary"])
         for item in report["profile_coverage"]:
             self.assertNotIn("Generated in-memory", item["source"])
+        for item in [report["card_operation"], *report["profile_coverage"]]:
+            command = bytes.fromhex(item["general_authenticate_command_hex"])
+            expected_le = b"\x00" if command[4] else b"\x00\x00"
+            self.assertEqual(parse_general_authenticate_apdu(command)["le"], expected_le)
         self.assertEqual(report["poll_response"]["reply"], "osdp_PIVSTATUS")
         for group in [report["poll_response"], *report["multipart_commands"].values()]:
             for fragment in group["fragments"]:
@@ -255,9 +296,12 @@ class PivAutoApduTests(unittest.TestCase):
 
     def test_pivstatusr_preserves_dynamic_authentication_template(self):
         payload = (REPO_ROOT / "test-vectors" / "piv-auto-demo" / "generated" / "pivstatusr-payload.bin").read_bytes()
-        signed_response_len = int.from_bytes(payload[53:55], "little")
-        signed_response = payload[55:]
+        self.assertEqual(payload[2], 0x01)
+        self.assertEqual(int.from_bytes(payload[3:7], "little"), 1)
+        signed_response_len = int.from_bytes(payload[58:60], "little")
+        signed_response = payload[60:60 + signed_response_len]
         self.assertEqual(len(signed_response), signed_response_len)
+        self.assertEqual(payload[60 + signed_response_len:], bytes.fromhex("B0C00200D29D0100"))
         self.assertEqual(signed_response[0], 0x7C)
         fields = parse_dynamic_auth_response(signed_response)
         self.assertEqual(len(fields["82"]), 256)

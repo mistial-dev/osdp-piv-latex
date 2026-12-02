@@ -1,5 +1,8 @@
 # OSDP PIV LaTeX Workspace
 
+The proposed Enhanced PIV profile runs over a compliant OSDP 2.2 or 3.0
+Secure Channel. Both peers implement the profile in addition to base OSDP.
+
 This folder builds the OSDP PIV proposal PDF. Most edits should be made in `sections/` for prose and `tables/` for reusable table snippets.
 
 - `main.tex` - document driver.
@@ -67,8 +70,9 @@ tree, including uncommitted and untracked LaTeX inputs. It expands all
 `build/redline/osdp-piv-proposal-redline.pdf`. The first page identifies the
 baseline commit and current working-tree commit.
 
-For the current GET DATA and SM/VCI review, use `BASE=dc80bdf`. This keeps
-the committed GET DATA changes and the uncommitted SM/VCI changes in one redline.
+The December 2 Enhanced PIV review uses `BASE=4db8539`, the preceding
+published proposal. To show only the current changelog in a redline, set
+`REDLINE_CHANGELOG=0`.
 
 The redline requires the TeX Live `latexdiff` and `latexpand` packages. If
 they are missing, install them with:
@@ -137,7 +141,7 @@ Use `\TableHeaderCell{...}` for every custom header cell. Do not use `\textcolor
 Use `\code{...}` instead of `\texttt{...}` for long literals that can otherwise run into the margins.
 
 ```tex
-The customization string is \code{OSDP-PIV-AUTO-CHALLENGE-v1}.
+The PIV Auto derivation label is \code{OSDP-PIV-AUTO-CHALLENGE-v2}.
 
 The certificate includes EKU OID \code{2.16.840.1.101.3.6.7}.
 ```

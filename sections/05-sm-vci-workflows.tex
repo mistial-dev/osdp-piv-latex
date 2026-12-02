@@ -1,7 +1,8 @@
 \subsection{Credential preparation and Secure Messaging}
 \label{sec:credential-sm-flow}
 
-OSDP Secure Channel~3.0 protects communication between the ACU and PD.
+The OSDP Secure Channel protects communication between the ACU and PD
+as specified in Section~\ref{sec:osdp-secure-channel}.
 Credential Secure Messaging (SM) protects credential commands and replies between
 the PD and the credential. Credential SM can operate over contact or contactless.
 The Virtual Contact Interface (VCI) allows a contactless credential to perform
@@ -11,7 +12,38 @@ eight-digit pairing code. Pairing is the default, recommended configuration in S
 Section~5.5. The pairing code and the cardholder's PIN serve separate purposes:
 pairing enables VCI; PIN verification authorizes PIN-protected operations.
 
-\paragraph{Credential presentation}
+\paragraph{Credential presentation}\label{sec:piv-presentation}
+A PD \textbf{SHALL} designate one downstream reader for Enhanced PIV. The reader
+may have more than one credential interface. The PD \textbf{SHALL} assign a nonzero
+32-bit Presentation Identifier to each new card presentation at that reader.
+The identifier \textbf{SHALL} remain the same while that card is continuously present
+on the same interface, including across application selection on that card.
+Removal, replacement, credential reset, or a change of interface ends the
+presentation. The PD \textbf{SHALL} allocate identifiers in ascending order starting at
+one on each Secure Channel session. If the next identifier would wrap, the
+PD \textbf{SHALL} require a new session before another Enhanced PIV presentation.
+
+When the ACU uses read results after an Auto proof, it \textbf{SHALL} obtain
+CARDSTATUSR Type \code{0x01} before and after the read sequence. The ACU
+\textbf{SHALL} disregard the reads and proof if either status does not report the
+same nonzero Presentation Identifier as the proof, or if the session changes.
+Application and Data Model continuity requirements apply separately.
+
+The ACU \textbf{SHALL} include the expected nonzero Presentation Identifier in
+PIVSELECT, PIVPUTDATA, PIVXMITPAIRING, PIVLOADTPK, and PIVBIOMATCH, and
+in PIVSPE Modes \code{0x01} through \code{0x03} when Auto Execute is clear.
+The PD \textbf{SHALL} check the identifier against the active presentation immediately
+before issuing a card command, accepting a TPK for later use, or acquiring
+a biometric sample. It \textbf{SHALL} stop dependent work on presentation loss.
+For a mismatch or absent card, the PD \textbf{SHALL} return PIVERROR \code{0x1026},
+PIVBIOMATCHR \code{0x04}, or PIVSPER \code{0x04}, as applicable, without
+operating on a replacement card. A zero identifier where a nonzero value
+is required is a malformed command. The ACU \textbf{SHALL} set the identifier to
+zero in requests that arm Auto Execute and in non-verifying PIVSPE modes.
+Auto Execute binds the verification operation to the presentation that
+triggers it and \textbf{SHALL} cancel verification if that presentation ends before
+card VERIFY.
+
 The PD \textbf{SHALL} select the configured application on an interface allowed
 by \texttt{osdp\_PIVMODE}. For a PIV application, the PD \textbf{SHALL} inspect
 the SELECT response's application property template (tag \code{0x61}). Its
@@ -24,13 +56,15 @@ that advertises neither SM algorithm.
 
 When a TWIC application is enabled in PIVMODE, the PD \textbf{SHALL} reject
 all cards if two or more contactless cards are detected in the RF field
-(TWIC Part~3, Section~8, item~3). It \textbf{SHALL} cancel the current
-credential operation, clear its credential context, and report PIVERROR
-\code{0x102A}; an active Auto attempt instead reports PIVSTATUS Result
+(TWIC Part~3, Section~8, item~3). The PD \textbf{SHALL} clear its credential context. It \textbf{SHALL} end a pending
+credential operation with PIVERROR \code{0x102A}. An active Auto
+attempt instead reports PIVSTATUS Result
 \code{0x05}, Detail \code{0x04}, and a pending SPE credential operation
 reports PIVSPER Result \code{0x08} (security condition not met).
-During this condition the PD reports no
-selected credential or AID in CARDSTATUSR and emits no credential identifier.
+If there is no pending credential operation, the PD \textbf{SHALL} suppress
+credential indications and report the condition only in response to a
+solicited CARDSTATUS Type \code{0x01} request, using PIVERROR
+\code{0x102A}. It \textbf{SHALL} service other base events normally.
 After the transaction ends, the PD \textbf{SHALL} observe an empty RF field
 continuously for at least one second before reading a new contactless
 presentation (Section~8, item~4). ACA, data reads, and commanded biometric
@@ -162,13 +196,11 @@ failure result. The PD
 credential is removed, a different application is successfully selected, or
 PIVMODE is reapplied. PIVSELECT remains available to select a different
 application; selecting the same application preserves the blocked state.
-This prevents continued use of a session that failed its security checks.
 The rule also applies when automatic SM setup fails before an ACU command
 arrives. PIVMODE, trust-store management, and SM diagnostic requests remain available.
-For a standard status request (Status Type \code{0x01}), the PD terminates the
-request without sending further commands or data to the credential and returns
-\texttt{osdp\_PIVERROR} \code{0x1023} (credential security conditions not
-satisfied). This distinguishes a blocked credential from operation without SM.
+For a status request of Type \code{0x01}, the PD \textbf{SHALL} report Credential
+Security Status \code{0x03} and the current Presentation Identifier in
+CARDSTATUSR without issuing a card command.
 
 For blocked operations, the PD reports \texttt{osdp\_PIVSPER} \code{0x08}
 (security condition not met) for SPE, or \texttt{osdp\_PIVERROR} \code{0x1023}
@@ -261,8 +293,7 @@ and Mode \code{0x03} uses the selected contact interface, with SM when establish
 \paragraph{ACU recovery after a PIV Auto failure}
 PIV Auto reports one result for the configured authentication attempt. The ACU
 can then request SM diagnostics, correct missing trust material, or choose
-another authentication workflow. Loading an anchor makes that anchor available
-to the PD. Reapplying ordinary PIVMODE starts a new automatic attempt and clears the
+another authentication workflow. Reapplying ordinary PIVMODE starts a new automatic attempt and clears the
 previous PIN and SM state. The ACU \textbf{SHALL} finish trust recovery before
 pairing and PIN verification that depend on the new SM session.
 

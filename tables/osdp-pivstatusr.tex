@@ -6,13 +6,17 @@
   \PacketRow{0x02}{MpFragmentSize}{Length of the status payload bytes in this fragment, least-significant byte first.}{0x0000-0xFFFF}
   \PacketRow{0x01}{Result}{Result of the PIV Auto authentication attempt. See Table~\ref{tab:pivstatusr-results}.}{0x00-0xFF}
   \PacketRow{0x01}{Detail}{Result-specific detail from Table~\ref{tab:pivstatusr-results}. Set to \code{0x00} where no detail is defined.}{0x00-0xFF}
+  \PacketRow{0x01}{Data Model}{Data Model of the Auto configuration entry used for the attempt, including failures before credential authentication.}{0x01 PIV or 0x02 TWIC}
+  \PacketRow{0x04}{Presentation Identifier}{Identifier of the presentation for which the attempt was started, or zero if there was none. Least-significant octet first.}{0x00000000\allowbreak-0xFFFFFFFF}
   \PacketRow{0x04}{Series Counter}{Reserved Series, even on failure before challenge generation. Least-significant byte first.}{0x00000000\allowbreak-0xFFFFFFFF}
   \PacketRow{0x04}{Sequence Counter}{Reserved Sequence; also binds an eligible Resume. Least-significant byte first.}{0x00000000\allowbreak-0xFFFFFFFF}
   \PacketRow{0x19}{FASC-N}{PIV: FASC-N from CHUID. TWIC ACA: FASC-N from the Card Authentication Certificate.}{200-bit FASC-N}
   \PacketRow{0x10}{UUID}{PIV: credential UUID/GUID, nonzero on success. TWIC ACA: sixteen zero bytes. Failure may report zero when unavailable.}{0x10 octets}
-  \PacketRow{0x01}{Key Reference}{Configured authentication key reference, including failure before challenge generation.}{0x9A or 0x9E}
+  \PacketRow{0x01}{Key Reference}{Selected entry's authentication key reference. Set to \code{0x00} on failure with no selected entry.}{0x00, 0x9A, or 0x9E}
   \PacketRow{0x01}{Algorithm Identifier}{Discovered GENERAL AUTHENTICATE identifier; \code{0x00} on failure when none could be determined. Never configured by the ACU.}{For example 0x07}
   \PacketRow{0x02}{Signed Response Length}{Total length of the signed response, least-significant byte first.}{0x0000-0xFFFF}
   \PacketRow{0x00-n}{Signed Response}{Complete response bytes returned by the credential. This field is part of the reassembled status payload.}{Variable}
+  \PacketRow{0x00 or 0x04}{Elapsed Time}{PIV only (Data Model \code{0x01}). Card exchange duration in microseconds, least-significant octet first. Zero on failure.}{0x00000000\allowbreak-0xFFFFFFFF}
+  \PacketRow{0x00 or 0x04}{Card Transmit Bit Rate}{PIV only (Data Model \code{0x01}). PD-to-card bit rate at the start of the challenge, in bits per second, least-significant octet first. Zero on failure.}{0x00000000\allowbreak-0xFFFFFFFF}
   \PacketRow{0x00 or 0x02}{Status Word}{SW1 followed by SW2 when the credential returned the reported failure. Omitted in the other cases specified below. Part of the reassembled payload.}{-}
 \end{PacketTable}

@@ -10,12 +10,13 @@ from render_crauth_examples import render
 
 
 class CrauthTests(unittest.TestCase):
-    def test_marker_classification(self):
-        self.assertEqual(request_format(b"\xff"), "3.0")
-        for algorithm in (0, 3, 5, 6, 7, 8, 10, 12, 17, 20, 39, 46):
-            self.assertEqual(request_format(bytes([algorithm])), "2.2")
-        with self.assertRaises(ValueError):
-            request_format(b"")
+    def test_marker_validation_depends_on_enabled_profile(self):
+        self.assertEqual(request_format(b"\xff", enhanced_enabled=True), "enhanced")
+        for algorithm in (0x11, 0x14, 0xFF):
+            self.assertEqual(request_format(bytes([algorithm]), enhanced_enabled=False), "2.2")
+        for invalid in (b"", b"\x11"):
+            with self.assertRaises(ValueError):
+                request_format(invalid, enhanced_enabled=True)
 
     def test_every_prefix_boundary_and_ff_in_challenge(self):
         record = bytes.fromhex("FF119EFF0001")
@@ -31,6 +32,17 @@ class CrauthTests(unittest.TestCase):
         pd = Peripheral(bytes.fromhex("FF119E00"), b"")
         self.assertEqual(pd.command(multipart(0xA5, bytes.fromhex("119E00"), 0, 3)), b"\x41\x09")
         self.assertEqual(pd.credential_calls, 0)
+
+    def test_dual_format_pd_accepts_split_legacy_then_enhanced(self):
+        enhanced = bytes.fromhex("FF119E0001")
+        for legacy in (bytes.fromhex("119E0001"), bytes.fromhex("11009E0001")):
+            pd = Peripheral(enhanced, b"\x7c\x00", legacy_expected=legacy)
+            for record, enabled in ((legacy, False), (enhanced, True)):
+                pd.enhanced_enabled = enabled
+                self.assertEqual(pd.command(multipart(0xA5, record, 0, 1)), b"\x40")
+                self.assertEqual(pd.command(multipart(0xA5, record, 1, len(record))), b"\x40")
+                self.assertEqual(pd.command(b"\x60")[7:], b"\x7c\x00")
+            self.assertEqual(pd.credential_calls, 2)
 
     def test_invalid_record_never_falls_back(self):
         pd = Peripheral(bytes.fromhex("FF119E00"), b"")

@@ -1,3 +1,7 @@
 \section{Deprecated \texttt{osdp\_GENAUTH}}
+\label{app:genauth-deprecation}
 
-The \texttt{osdp\_GENAUTH} command is deprecated and expected to be removed in a future revision of this specification. Using a PIV credential to decrypt or process arbitrary data is unsafe and unnecessary for credential verification; implementations \textbf{SHOULD} use \texttt{osdp\_CRAUTH} flows instead. Controllers and PDs \textbf{SHOULD} plan migrations away from \texttt{osdp\_GENAUTH}.
+\texttt{osdp\_GENAUTH} is deprecated and expected to be removed in a future
+revision. It lets callers submit arbitrary data for a credential to decrypt
+or process. To avoid exposing that capability during credential verification,
+ACUs and PDs \textbf{SHOULD} migrate to \texttt{osdp\_CRAUTH}.

@@ -1,7 +1,5 @@
 \section{New or Enhanced PIV Commands}
 
-This section introduces commands defined exclusively for the OSDP 3.0 Enhanced PIV profile.
-
 Unless specified otherwise, each multi-part command or reply defined in this section places
 \emph{MpSizeTotal}, \emph{MpOffset}, and \emph{MpFragmentSize}, in that order, immediately
 after \emph{CMND}. Each field is a two-byte unsigned integer encoded least-significant byte
@@ -14,13 +12,81 @@ Fixed fields shown after the multi-part fields in a packet table occur at their 
 in the reassembled data and are not repeated in every fragment. The separate
 \texttt{osdp\_FILETRANSFER} framing remains unchanged.
 
+The sending endpoint \textbf{SHALL} choose fragment lengths using
+Section~\ref{sec:protected-frame-limits}, including the six bytes of multipart
+fields in the protected data. A receiver \textbf{SHALL} reject a logical
+message exceeding its applicable limit before allocating reassembly storage
+or processing the operation.
+
+\paragraph{Deferred command completion}\label{sec:deferred-completion}
+The ACU \textbf{SHALL} direct each Enhanced PIV command and poll to an individual
+PD address. It \textbf{SHALL} complete each OSDP command--reply exchange before
+transmitting another command. It may interleave exchanges at different
+addresses, including between fragments of the same transfer. The ACU
+\textbf{SHALL} maintain independent Secure Channel, sequence, retry, and operation
+state for each address. It \textbf{SHALL} schedule exchanges, including retries,
+to meet the base supervision interval of the other PDs on the bus
+(8 seconds for OSDP~2.2).
+
+The PD \textbf{SHALL} start its reply within the base OSDP reply deadline. On
+OSDP~2.2 the maximum is 200~ms. The PD \textbf{SHALL} acknowledge each accepted
+command fragment with \texttt{osdp\_ACK}. ACK of the final fragment, or
+of a command comprising one packet, accepts the request for processing.
+The PD \textbf{SHALL} send this ACK before performing deferred card or storage
+work. A base \texttt{osdp\_BUSY} response means the PD did not accept the
+current command or fragment and does not advance the operation.
+
+Only one Enhanced PIV operation may be pending at an address. While
+command fragments are being received, the ACU \textbf{SHALL} send to that address
+only a continuation fragment, a retransmission, or \texttt{osdp\_ABORT}.
+After command acceptance, it \textbf{SHALL} send to that address only polls,
+retransmissions, and ABORT until completion, except that PIVSPE allows
+its explicit cancellation mode. A competing Enhanced PIV
+command receives \texttt{osdp\_NAK} \code{0x09} without changing the
+pending operation. Before starting accepted work that needs a reader
+prompt, the ACU \textbf{SHALL} send any required base prompt commands.
+
+While work is pending, the PD \textbf{SHALL} return a queued base OSDP event
+or an ACK. Once a terminal reply is ready, the PD \textbf{SHALL} return it
+on the next new poll, except that it \textbf{SHALL} first return one queued
+base event if any are available. The PD \textbf{SHALL} finish multipart
+delivery on successive new polls at that address. The ACU \textbf{SHALL}
+process base events without treating them as completion. The base reply
+deadline applies to every poll. When a command specifies no work timeout,
+the PD \textbf{SHALL} allow at most 30 seconds from acceptance, or from
+counter reservation for PIV Auto. When that time elapses, the PD
+\textbf{SHALL} finish with the command's timeout result. If no timeout
+result is defined, it reports PIVERROR \code{0x0002} for card I/O
+or \code{0x1021} for storage work. The work timeout excludes delivery.
+When an operation reaches its work deadline with no result delivered, the
+ACU \textbf{SHALL} allow at least two further successful polls for the
+ordinary event and first terminal reply or fragment. The ACU \textbf{SHALL}
+terminate an incomplete delivery if a full base supervision interval
+elapses without progress.
+
+A retransmission replays the cached reply without repeating the operation
+or advancing the fragment offset. A zero-length fragment with offset
+at or beyond the total indicates early termination under the base
+multipart rules, except where an individual reply defines an empty
+success. The receiver \textbf{SHALL} discard incomplete data on early
+termination. An accepted \texttt{osdp\_ABORT} ends the operation and
+delivery, returns ACK, and suppresses further completion replies.
+Effects of actions already committed are governed by the command.
+Section~\ref{sec:osdp-secure-channel} specifies recovery on loss of the
+Secure Channel.
+
 \input{sections/05-sm-vci-workflows}
 
 \subsection{PIV Put Data (osdp\_PIVPUTDATA)}
 
+The ACU \textbf{SHALL} verify Function Code~17 mask \code{0x04} before
+issuing PIVPUTDATA.
+
 The \texttt{osdp\_PIVPUTDATA} command (command code \code{0xA8}) delivers a
-complete BER-TLV write payload to the selected credential application. The ACU
-supplies the object encoding required by the card: \code{0x7E} for the Discovery
+complete BER-TLV write payload to the selected credential application. The
+first four octets of the reassembled command carry the Presentation
+Identifier. The PD \textbf{SHALL} send only the following BER-TLV data to the
+credential. The ACU supplies the object encoding required by the card: \code{0x7E} for the Discovery
 Object, \code{0x7F61} for a BIT Group Template, or the \code{0x5C}/\code{0x53}
 sequence for other PIV objects. For TWIC Data Model \code{0x02}, a NEXGEN
 free read/write E-Sticker uses its native \code{0xE1}--\code{0xEA} tag, length,
@@ -45,6 +111,10 @@ absent Le, so its SM encoding omits tag \code{0x97}; the protected APDU uses
 the outer Le \code{0x00} specified by Section~4.2.4. The PD protects the complete
 logical command before command chaining and verifies the complete protected
 response before accepting the card's application status.
+Protected PUT DATA is an Enhanced PIV option for credentials that support
+this wrapping for provisioning. NIST SP~800-73-5 Part~2, Section~4.2, defines
+the wrapping for its listed commands. Protected write support and write
+authorization depend on the selected credential application.
 
 \input{tables/osdp-pivputdata}
 
@@ -55,24 +125,41 @@ request without sending PUT DATA to the credential and return
 \texttt{osdp\_PIVERROR} \code{0x1023} (security conditions not satisfied).
 For TWIC Data Model \code{0x02}, NEXGEN free read/write E-Stickers support
 both contact and contactless (TWIC Part~2, Section~4.5, access table).
-ACKs for non-final OSDP fragments acknowledge receipt. The final successful
-completion \textbf{SHALL} be acknowledged with \texttt{osdp\_ACK} after the
-card reports application status \code{0x9000}, verified under SM for a protected
-write. A failed protected write terminates the request through the existing
-error path. A timeout after submission reports unconfirmed completion; another
-write requires a new ACU request. Normal OSDP retransmissions replay the existing
-reply.
+ACKs for non-final OSDP fragments acknowledge receipt. After validating the
+complete request, the PD \textbf{SHALL} ACK acceptance of the final fragment
+and use the procedure in paragraph~\ref{sec:deferred-completion}. An accepting
+ACK does not attest to a card write. The PD \textbf{SHALL} report success on a
+poll with \texttt{osdp\_PIVPUTDATAR}.
+The PD sends this reply only after the card reports application status
+\code{0x9000}, verified under SM for a protected write.
+
+\input{tables/osdp-pivputdatar}
+
+Once the PD has submitted the write, it \textbf{SHALL} reject
+\texttt{osdp\_ABORT} with \texttt{osdp\_NAK} \code{0x09} until the terminal
+reply is delivered. If card communication times out after submission, the PD
+returns PIVERROR \code{0x0002}. After an accepting ACK, the ACU \textbf{SHALL}
+treat a timeout (\code{0x0002}), credential loss (\code{0x1026}), multiple
+contactless credentials (\code{0x102A}), or loss of the Secure Channel before
+the terminal reply as an unconfirmed write. The ACU \textbf{SHALL NOT} retry
+an unconfirmed write automatically in a new transaction. Where the credential
+permits, the ACU may read the object to determine its current value.
+Retransmitting the final fragment or
+terminal poll under the same OSDP sequence and session never repeats
+the credential write.
 If the PD does not implement the command, the PD \textbf{SHALL} return
 \texttt{osdp\_NAK} function-not-supported. For a credential-side failure, the PD
-\textbf{SHALL} report \texttt{osdp\_PIVERROR}, either immediately or on a
-subsequent \texttt{osdp\_POLL}. The applicable codes are \code{0x1020}
+\textbf{SHALL} report \texttt{osdp\_PIVERROR} on a subsequent
+\texttt{osdp\_POLL} after acceptance. The applicable codes include \code{0x1020}
 (function not supported by credential), \code{0x1021} (insufficient PD buffer
 space), \code{0x1022} (insufficient credential storage), \code{0x1023}
 (security conditions not satisfied), and \code{0x1026} (credential absent or
 removed). The status-word rules in Subsection~\ref{sec:piverror} apply.
 
 \paragraph{Provisioning examples}
-Both examples use contact cards and Secure Channel~3.0 on the ACU--PD link.
+Both examples use contact cards and Secure Channel on the ACU--PD link.
+In these examples the ACU prefixes each logical write payload with
+\HexBytes{01000000}, the current Presentation Identifier.
 In each case, the card-management system establishes write authorization in the
 selected application after selection and preparation, before sending PIVPUTDATA.
 
@@ -81,30 +168,31 @@ The ACU loads its SM trust anchor and installs commanded PIVMODE data
 \HexBytes{0201010103010100}: flags \code{0x02}, one entry, contact interface,
 PIV data model, and default PIV AID. The PD sends ordinary SELECT, establishes
 and validates SM, and reports security status \code{0x02} in CARDSTATUSR.
-The ACU sends PIVPUTDATA with the BER-TLV write payload. The PD sends the
-protected card command and acknowledges completion after verifying the protected
-\code{0x9000} response. Failed SM preparation returns PIVERROR \code{0x1023}
-before the write.
+The ACU sends PIVPUTDATA with the BER-TLV write payload. The PD acknowledges
+acceptance, sends the protected card command, and reports PIVPUTDATAR on a
+poll after verifying the protected \code{0x9000} response. Failed SM preparation
+returns PIVERROR \code{0x1023} without submitting the write.
 
 \textbf{Card B, ordinary PUT DATA.} Card B accepts ordinary provisioning.
 The ACU installs commanded PIVMODE data \HexBytes{0001010103010100}, with flag
 \code{0x02} clear. The PD sends ordinary SELECT and reports security status
 \code{0x00}. The same PIVPUTDATA payload becomes
 \texttt{00 DB 3F FF Lc Data}, with absent Le. Card status \code{0x9000}
-completes the write; a rejected write follows the existing PIVERROR path.
+produces a polled PIVPUTDATAR; a rejected write produces a polled PIVERROR.
 
 \paragraph{TWIC NEXGEN E-Sticker example}
-Over Secure Channel~3.0, the ACU installs commanded PIVMODE data
+Over Secure Channel, the ACU installs commanded PIVMODE data
 \HexBytes{000102010C020209A00000036720000001}: flags zero, one TWIC entry,
 contactless global and entry masks, and the common nine-byte TWIC AID prefix.
 The PD selects the TWIC application; the ACU confirms a NEXGEN AID in
 CARDSTATUSR before writing. Alternatively, PIVSELECT with Data Model
 \code{0x02} and that prefix selects the TWIC application on the current interface.
 
-The ACU sends PIVPUTDATA with the native E-Sticker TLV
+The ACU sends PIVPUTDATA with the current Presentation Identifier followed
+by the native E-Sticker TLV
 \HexBytes{E1058103414243}, containing child tag \code{0x81} with value
 \texttt{ABC}. The PD issues \HexBytes{00DB3FFF07E1058103414243}, with absent
-Le, and acknowledges completion after card status \code{0x9000}.
+Le, and reports PIVPUTDATAR on a poll after card status \code{0x9000}.
 PIVGETDATA \HexBytes{A301E10000000000} reads the complete object through
 \HexBytes{00CB3FFF035C01E1FF}; PIVGETDATAR returns
 \HexBytes{E1058103414243}. TWIC Part~2, Sections~5.2--5.4 and Appendix~F,
@@ -114,7 +202,10 @@ and validity, following the use described in TWIC Part~4, Section~3.1.
 
 \subsection{PIV Application Select (osdp\_PIVSELECT)}
 
-The \texttt{osdp\_PIVSELECT} command (command code \code{0xB0}, tentative) instructs the PD to select the application identified by the supplied Application Identifier (AID) on the currently active credential. The command provides an OSDP-native selector for ISO/IEC~7816-4 \texttt{SELECT by DF name}. PDs \textbf{SHALL} advertise support via Function Code~12 bit~\code{0x04} (Enhanced PIV) before controllers attempt to use this command.
+The \texttt{osdp\_PIVSELECT} command (command code \code{0xB0}, tentative)
+selects an application by its Application Identifier (AID) on the active
+credential, using ISO/IEC~7816-4 \texttt{SELECT by DF name}. The command
+uses deferred completion (paragraph~\ref{sec:deferred-completion}).
 
 \input{tables/osdp-pivselect}
 
@@ -126,16 +217,14 @@ the ACU and PD. \code{0x00} is invalid. The ACU supplies the model and AID
 together; a matching \texttt{osdp\_PIVMODE} Configuration Entry is not required.
 The command retains the current interface and mode-wide security settings.
 The credential's access conditions apply to the selected data model.
-The payload is exactly four fixed bytes, including \emph{CMND}, followed by
-\emph{AID Length} bytes, for a total of \code{0x09}-\code{0x14} bytes.
-This layout replaces the earlier draft without a Data Model byte; PDs
-\textbf{SHALL NOT} interpret that earlier layout as this command.
+The command comprises eight fixed octets, including \emph{CMND}, followed
+by AID Length octets, for a total of \code{0x0D} through \code{0x18} octets.
 
 The PD \textbf{SHALL} issue \texttt{SELECT} with \texttt{CLA = 0x00},
 \texttt{INS = 0xA4}, \texttt{P1 = 0x04}, \texttt{P2 = 0x00},
-\texttt{Lc = AID Length}, and \texttt{Data = AID}. The PD selects a nonzero
-Le and handles response continuation under
-paragraph~\ref{sec:card-response-length}.
+\texttt{Lc = AID Length}, and \texttt{Data = AID}. The PD selects Le
+for the requested application and follows the
+\hyperref[sec:card-response-length]{response continuation rules}.
 The PD \textbf{SHALL} request the normal application property template over the interface selected
 by the current PIV mode. SELECT \textbf{SHALL} use its ordinary card-command form,
 including when a credential SM session is established. Session preservation and
@@ -150,26 +239,37 @@ keeps the current application and its state.
 
 The \emph{AID Length} field \textbf{SHALL} be in the ISO/IEC~7816 application
 identifier range of 5 to 16 bytes. If the payload is malformed, its size is not
-exactly \code{0x04} plus AID Length, the AID length is outside that range,
+exactly \code{0x08} plus AID Length, the AID length is outside that range,
 the Data Model is zero, reserved, or unsupported by the PD, or any reserved
 selection flag is nonzero, the PD \textbf{SHALL} report
 \texttt{osdp\_PIVERROR} \code{0x0005} (invalid parameter) without issuing SELECT
-to the credential. A successful selection is acknowledged with \texttt{osdp\_ACK}.
-Only after success, the PD \textbf{SHALL} commit the selected Data Model and AID
-as one operating context. Subsequent commands use that context until credential
+to the credential. On successful SELECT and validation of its response, the
+PD \textbf{SHALL} commit the selected Data Model and AID and take a snapshot of the
+resulting credential state. The PD \textbf{SHALL} return this snapshot in
+\texttt{osdp\_CARDSTATUSR}, Status Type \code{0x01}, on a later poll.
+The PD \textbf{SHALL} build this reply without further card commands or security
+preparation. If the credential is removed before successful completion is
+reported, the PD \textbf{SHALL} return PIVERROR \code{0x1026}. If ABORT or session loss
+leaves the selection outcome uncertain, the next credential operation \textbf{SHALL}
+require a new selection. Subsequent commands use that context until credential
 removal, another successful selection, or a mode change. A rejected command or
 credential SELECT \textbf{SHALL NOT} change the previous context.
 The PD \textbf{SHALL} update the selected AID reported by
-\texttt{osdp\_CARDSTATUSR}; if the credential returns an FCI template containing
-tag \code{0x4F}, that value \textbf{SHALL} be reported, otherwise the PD
-\textbf{SHALL} report the requested AID. The ACK and CARDSTATUSR layouts are unchanged.
+\texttt{osdp\_CARDSTATUSR}. Report the AID in the direct child tag \code{0x4F}
+of the application property template. If no such tag is present, report
+the requested AID. A nested tag such as the RID inside tag \code{0x79} does
+not identify the selected application. A malformed template, duplicate
+direct AID, or AID length outside 5 to 16 bytes produces PIVERROR
+\code{0x1028}. If SELECT may have succeeded but its response cannot be
+assembled or validated, the PD \textbf{SHALL} clear its application security
+state and require a new selection before further credential operations.
 
 On a TWIC credential, the PIV and TWIC applications have distinct AIDs. The ACU
 determines the intended application through system configuration, using an
 \texttt{osdp\_PIVMODE} configuration entry or \texttt{osdp\_PIVSELECT}.
 For \texttt{osdp\_PIVSELECT}, the ACU supplies Data Model \code{0x01} with
 the PIV AID, or Data Model \code{0x02} with the TWIC AID; \code{0x02}
-covers both Legacy and NextGen TWIC applications.
+covers both Legacy and NEXGEN TWIC applications.
 The PD \textbf{SHALL} apply the data model and access conditions of the selected
 application to subsequent commands. Selecting the PIV application invokes normal
 PIV processing, including PIN, SM, and VCI requirements where applicable.
@@ -177,33 +277,36 @@ Biometric data access through the TWIC application does not require the PIV PIN;
 deciphering its encrypted biometric data requires the appropriate TPK.
 
 \paragraph{Informative selection examples}
-The following hexadecimal command payloads omit OSDP framing and Secure Channel~3.0
-for readability. The bytes are CMND, Selection Flags, Data Model, AID Length,
-then AID; neither example depends on a matching PIVMODE profile.
+The following hexadecimal command payloads omit OSDP framing and Secure Channel
+for readability. The Presentation Identifier is \code{0x00000001} in each
+example. Neither command requires a matching PIVMODE Configuration Entry.
 \begin{itemize}
   \item Select the PIV application, including the PIV application on a TWIC:\par
-    \texttt{B0 00 01 0B A0 00 00 03 08 00 00 10 00 01 00}.
+    \texttt{B0 01 00 00 00 00 01 0B A0 00 00 03 08 00 00 10 00 01 00}.
   \item Select the TWIC application using its common nine-byte AID prefix:\par
-    \texttt{B0 00 02 09 A0 00 00 03 67 20 00 00 01}.
+    \texttt{B0 01 00 00 00 00 02 09 A0 00 00 03 67 20 00 00 01}.
 \end{itemize}
-After ACK, CARDSTATUSR reports the selected AID. A full TWIC AID ending in
-\texttt{01 01} identifies Legacy; \texttt{01 03} identifies NextGen V8, and
-\texttt{01 04} identifies NextGen V10. For major version \code{0x01}, an otherwise
+After the acceptance ACK, the ACU waits for CARDSTATUSR reporting the selected AID. A full TWIC AID ending in
+\texttt{01 01} identifies Legacy; \texttt{01 03} identifies NEXGEN V8, and
+\texttt{01 04} identifies NEXGEN V10. For major version \code{0x01}, an otherwise
 valid, non-reserved minor version not listed here \textbf{SHALL NOT} be rejected
 solely because that minor version is unknown. The PD reports the full selected AID
 and applies the backward-compatible TWIC data model, without assuming support for
 additional features from the unknown minor version alone.
 If only the requested prefix is available, it does not identify the generation;
-the ACU \textbf{SHALL NOT} infer NextGen facial support from that prefix alone.
+the ACU \textbf{SHALL NOT} infer NEXGEN facial support from that prefix alone.
 These AID distinctions are specified in \emph{TWIC Specification, Part~2},
 Section~4.1 and Appendix~C.
 
 If the PD does not implement the command, the PD \textbf{SHALL} return
 \texttt{osdp\_NAK} function-not-supported. Credential-side failures
 \textbf{SHALL} be reported using \texttt{osdp\_PIVERROR}: \code{0x1020}
-(application selection unsupported), \code{0x1023} (security conditions not
-satisfied), \code{0x1024} (requested AID absent), or \code{0x1026} (credential
-absent or removed). The status-word rules in Subsection~\ref{sec:piverror} apply.
+(application selection unsupported, for example \code{6A 81} or \code{6D 00}),
+\code{0x1023} (selection security conditions not satisfied or another card
+rejection), \code{0x1024} (requested AID absent, \code{6A 82}), or
+\code{0x1026} (credential absent or removed). A communication timeout uses
+\code{0x0002}. A response exceeding the supported transfer length uses
+\code{0x1029}. The status-word rules in Subsection~\ref{sec:piverror} apply.
 
 \subsection{Card Status (osdp\_CARDSTATUS)}
 
@@ -226,19 +329,20 @@ and any partially reassembled record. The ACU can cancel the pending
 operation with ABORT and issue a new request.
 
 The PD accepts \texttt{osdp\_CARDSTATUS} Type \code{0x01} with \texttt{osdp\_ACK} and returns
-\texttt{osdp\_CARDSTATUSR} on a subsequent \texttt{osdp\_POLL} after the current
-credential preparation completes. The PD \textbf{SHALL} use a finite, documented
+\texttt{osdp\_CARDSTATUSR} on a subsequent \texttt{osdp\_POLL}. If credential
+preparation is already in progress, the PD waits for it to finish. The PD \textbf{SHALL} use a finite, documented
 preparation timeout. If SM is established and the credential requires a pairing code,
 the PD reports that state so the ACU can supply the code. The ACU \textbf{SHALL}
 interpret the following combination as pairing required: Detected Credential
 Type \code{0x02}, Credential Security Status \code{0x02}, and an available
 PIN Usage Policy whose first byte has mask \code{0x08} set and mask
 \code{0x04} clear. Security Status \code{0x02} alone indicates SM without VCI;
-contact SM requires no pairing. While status is pending,
-the ACU sends only \texttt{osdp\_POLL} or \texttt{osdp\_ABORT}.
+contact SM requires no pairing. Deferred completion applies at the address of the
+PD processing the request.
 
-\texttt{osdp\_CARDSTATUSR} also completes an accepted
-\texttt{osdp\_PIVXMITPAIRING} command, using Status Type \code{0x01}.
+Status Type \code{0x01} also reports successful completion of
+\texttt{osdp\_PIVSELECT} and \texttt{osdp\_PIVXMITPAIRING}. The ACU \textbf{SHALL}
+interpret it in the context of the command pending at that address.
 Controllers continue to use \texttt{osdp\_RAW} for ordinary card-data indications.
 Whenever credential SM is established, the status reply reports the CVC IIN and
 the loaded anchor IIN, including for contact SM. The values match for direct
@@ -249,18 +353,17 @@ entry, whose IIN matches \emph{SM Anchor IIN}.
 \input{tables/osdp-cardstatusr}
 
 Each accepted Type \code{0x01} status request \textbf{SHALL} complete with either
-\texttt{osdp\_CARDSTATUSR} or \texttt{osdp\_PIVERROR}. If a failed SM security
-check has blocked credential operations, the PD \textbf{SHALL} terminate a
-Status Type \code{0x01} request without sending further commands or data to
-the credential. The PD \textbf{SHALL} return \texttt{osdp\_PIVERROR}
-\code{0x1023} (credential security conditions not satisfied) on the next poll.
-Otherwise, the standard status reply includes the
+\texttt{osdp\_CARDSTATUSR} or \texttt{osdp\_PIVERROR}. A Type
+\code{0x01} request \textbf{SHALL} use locally recorded information and \textbf{SHALL NOT}
+initiate card I/O. If a failed SM check has blocked credential operations, the
+PD \textbf{SHALL} return CARDSTATUSR with the current Presentation Identifier and
+Credential Security Status \code{0x03} (blocked). The status reply includes the
 selected AID when available and any previously read PIN Usage Policy bytes
 from Discovery Object tag \code{0x5F2F}, unchanged. The status request itself
 requires no Discovery Object read. The PD reports \code{0xFFFF} when the policy
 is unavailable. Security status reports the result of credential preparation.
-With no credential present, the PD reports credential type and security status zero,
-AID length zero, and PIN
+With no credential present, the PD reports zero Presentation Identifier,
+credential type, security status and AID length, and PIN
 Usage Policy \code{0xFFFF}. Removal during preparation returns
 \texttt{osdp\_PIVERROR} \code{0x1026} (credential absent or removed). A preparation
 timeout returns \texttt{osdp\_PIVERROR} \code{0x0002} (smart-card timeout).
@@ -305,19 +408,22 @@ the contact interface without SM. Mode \code{0x04} requires a \emph{Cache Validi
 \code{0x0000} in that field. The PD \textbf{SHALL NOT} transmit an entered or
 cached PIN to the ACU.
 
-A zero \emph{Start Timeout} or \emph{Inter-key Timeout} selects the PD's
+The ACU \textbf{SHALL} encode the Presentation Identifier as specified in
+paragraph~\ref{sec:piv-presentation}. A zero \emph{Start Timeout} or
+\emph{Inter-key Timeout} selects the PD's
 documented default. Each default \textbf{SHALL} be from 1 through 255 seconds.
 Nonzero values specify seconds and \textbf{SHALL} override the corresponding
 default. The ACU should supply explicit values when deployment or test
 requirements specify the timing. Fields that do not apply to a selected mode
 \textbf{SHALL} be transmitted as zero.
 
-Only one \texttt{osdp\_PIVSPE} operation may be outstanding. Modes
+Only one \texttt{osdp\_PIVSPE} operation may be outstanding at an address. Modes
 \code{0x01}-\code{0x04} and \code{0x06} each initiate one operation. The PD returns
 \texttt{osdp\_ACK} when it accepts the request, then returns one
 \texttt{osdp\_PIVSPER} in response to a later \texttt{osdp\_POLL}. While such
 an operation is pending, the ACU \textbf{SHALL} send only
-\texttt{osdp\_POLL}, Mode \code{0x05}, or \texttt{osdp\_ABORT}. Returning
+\texttt{osdp\_POLL}, Mode \code{0x05}, or \texttt{osdp\_ABORT} to that address.
+Returning
 \texttt{osdp\_PIVSPER} ends the operation unconditionally, including after a
 PIN mismatch.
 
@@ -327,8 +433,13 @@ An ACU recovering from an interrupted session first uses Mode \code{0x05} or
 \texttt{osdp\_ABORT}, then queries Mode \code{0x00}. Mode \code{0x06} is
 accepted with \texttt{osdp\_ACK}; the PD reads the present credential without
 performing PIN verification and returns the count in a subsequent
-\texttt{osdp\_PIVSPER}. This query \textbf{SHALL NOT} decrement the credential
-retry counter. Auto Execute does not make the count available without a
+\texttt{osdp\_PIVSPER}. For the PIV application, the PD queries the selected
+PIN reference with VERIFY using P1 \code{0x00} and absent Lc and command data,
+as defined in SP~800-73-5 Part~2, Section~3.2.1. A returned \code{63 CX}
+reports count \code{X}; \code{9000} reports no count, so the PD returns
+\code{0xFF}. A result of zero requires credential evidence that the PIN is
+blocked. The query \textbf{SHALL NOT} submit authentication data or decrement
+the credential retry counter. Auto Execute does not make the count available without a
 present credential. The PD \textbf{SHALL} return \code{0xFF} (attempts
 unavailable) when the credential is absent or the active interface and
 security context do not permit the query. Contactless queries require VCI.
@@ -342,7 +453,7 @@ that was completed before the active operation.
 A successful verification \textbf{SHALL} preserve the cached PIN until
 expiration or a clearing event. A later explicit verification request may
 reuse that PIN. The PD \textbf{SHALL} clear the cache on Mode \code{0x05},
-PIN mismatch, PD reset, loss of the OSDP Secure Channel~3.0, or a
+PIN mismatch, PD reset, loss of the OSDP Secure Channel, or a
 change to the PIV mode or a change from one selected application to another.
 Initial application selection and initial SM establishment \textbf{SHALL}
 preserve a PIN cached before credential presentation. Credential removal also clears
@@ -384,8 +495,7 @@ start a new SPE operation.
 
 The ACU \textbf{SHALL} disable PIV Auto before arming SPE Auto Execute. A request
 to arm SPE Auto Execute while PIV Auto is enabled receives \texttt{osdp\_NAK} \code{0x09}
-(unable to process command). This ensures that only one operation starts credential
-preparation and PIN verification when the credential is presented.
+(unable to process command).
 
 The PD \textbf{SHALL} reject an unsupported command with \texttt{osdp\_NAK}
 \code{0x03}, an incorrect command length with \texttt{osdp\_NAK} \code{0x02},
@@ -420,20 +530,57 @@ The \texttt{osdp\_PIVBIOMATCH} command (command code \code{0xAB}, tentative) ins
 
 \input{tables/osdp-pivbiomatch}
 
-The command and its PIVBIOMATCHR reply \textbf{SHALL} use Secure Channel~3.0
+The PD \textbf{SHALL} check the Presentation Identifier as specified in
+paragraph~\ref{sec:piv-presentation}. The command and its PIVBIOMATCHR reply \textbf{SHALL} use Secure Channel
 with deployment-specific keys under paragraph~\ref{sec:osdp-security}.
 
 \input{tables/osdp-pivbiomatch-types}
 
-For contactless on-card comparison, the PD \textbf{SHALL} use credential SM.
-This operation can proceed with SM established and VCI absent;
-pairing and VCI are required only when the credential's access conditions
-require them. Other biometric operations use established SM when present.
+For PIV on-card comparison, the PD \textbf{SHALL} establish and validate
+credential SM on either interface and perform biometric VERIFY within that
+session. The PD \textbf{SHALL} verify the MAC on that command's response
+before using its comparison status. The operation can proceed without VCI
+if the credential's access conditions permit. Other biometric operations
+use established SM when present.
 
-Internal biometric-object reads \textbf{SHALL} use the explicit response-length
-and continuation rules in paragraph~\ref{sec:card-response-length}.
+Internal biometric-object reads \textbf{SHALL} use the
+\hyperref[sec:card-response-length]{response-length and continuation rules}.
 
-Controllers set \emph{Match Mode} to select off-card or on-card comparison. Off-card flows require the PD to retrieve the appropriate template and, for encrypted TWIC biometric data on either contact or contactless, to have the appropriate TPK available. The ACU can supply the key using \texttt{osdp\_PIVLOADTPK}. For a biometric operation against the TWIC application, if a required TPK is unavailable or reference decryption fails, the PD \textbf{SHALL} report \texttt{osdp\_PIVBIOMATCHR} Result \code{0x07} (TPK/decryption failure). TPK failures \textbf{SHALL NOT} be reported as PIN-verification failures. On-card flows require the credential to support OCC. If the PD does not implement the command, it \textbf{SHALL} return \texttt{osdp\_NAK} function-not-supported. Credential-side match outcomes (for example PIN verification required or credential removal during operation) \textbf{SHALL} be reported in the subsequent \texttt{osdp\_PIVBIOMATCHR} result code per Table~\ref{tab:pivbiomatch-results}. Conditions that prevent the command from being attempted (for example unsupported credential function, missing VCI when required, or invalid command parameters) \textbf{MAY} be reported via \texttt{osdp\_PIVERROR} on a subsequent \texttt{osdp\_POLL}.
+Controllers set \emph{Match Mode} to select off-card or on-card comparison.
+Off-card flows retrieve the reference and, for encrypted TWIC data on either
+interface, require the credential's TPK. The ACU can supply it using
+\texttt{osdp\_PIVLOADTPK}. On-card flows require credential OCC support.
+
+\paragraph{Deterministic response selection}
+The PD \textbf{SHALL} check the Secure Channel prerequisite first and apply
+the failure handling in Section~\ref{sec:osdp-secure-channel}.
+It \textbf{SHALL} return \texttt{osdp\_NAK} \code{0x03} for an unimplemented
+command, \code{0x07} for an unsupported biometric modality, or \code{0x09}
+for an unsupported match mode.
+Invalid command parameters produce PIVERROR \code{0x0005}.
+An accepted operation uses the procedure in
+paragraph~\ref{sec:deferred-completion}, including when a required TPK is
+unavailable. An accepted ABORT clears the TPK and suppresses its terminal
+biometric reply. Credential removal during the operation, while the OSDP
+session remains usable, instead produces the assigned removal result.
+The PD \textbf{SHALL} choose the terminal outcome using these rules:
+\begin{itemize}
+  \item A condition assigned a result in Table~\ref{tab:pivbiomatch-results}
+    \textbf{SHALL} use PIVBIOMATCHR. This includes PIN required, failed, or
+    timed out; credential removal; TPK/decryption failure; absent or unusable
+    reference; biometric acquisition/comparison timeout; and match/no-match.
+    The specific biometric result takes precedence over a generic PIVERROR
+    mapping after the Secure Channel check.
+  \item Other failures \textbf{SHALL} use PIVERROR: \code{0x1020} for an
+    unsupported credential operation, \code{0x1023} for unmet credential
+    security conditions, \code{0x1025} for required VCI absent,
+    \code{0x0002} for card communication timeout, and \code{0x1028} for
+    malformed outer TLV or encrypted-reference length. Other applicable
+    errors use Subsection~\ref{sec:piverror}.
+\end{itemize}
+PIVBIOMATCHR Result \code{0x01} identifies a biometric acquisition/comparison
+timeout; Result \code{0x06} identifies a PIN verification timeout.
+A missing required TPK or reference decryption failure uses Result \code{0x07}.
 
 \paragraph{TWIC reference decryption and availability}\label{sec:twic-reference}
 The PD \textbf{SHALL} check reference availability before decryption, using
@@ -519,13 +666,13 @@ requesting a fingerprint (\emph{Biometric Type} \code{0x01}) or facial
     image for picture verification. The contact-only/PIN
     requirement is stated in Part~3, Section~4.4.7, footnote~37; registration is
     described in \emph{Part~4}, Section~2.6.3.
-  \item \textbf{NextGen TWIC fingerprint.} Select the TWIC application with
+  \item \textbf{NEXGEN TWIC fingerprint.} Select the TWIC application with
     Data Model \code{0x02}. Obtain the TPK from the PDF417 barcode, the
     contact-interface key container, or the credential's PACS record. Load the
     key when supplied by the ACU, then request off-card fingerprint comparison
     using object \code{DFC103} and its encrypted tag \code{0xBC} value.
     This workflow requires no PIV PIN.
-  \item \textbf{NextGen TWIC facial.} Select the TWIC application with Data
+  \item \textbf{NEXGEN TWIC facial.} Select the TWIC application with Data
     Model \code{0x02}, obtain the TPK as above, and request off-card facial
     comparison using object \code{DFC108}. The PD deciphers tag \code{0xBC}
     using the TPK; no PIV PIN is required. Automated comparison by a
@@ -545,8 +692,7 @@ in 33~CFR~101.105.
 For the PACS-held path, the PACS biometric subsystem captures the live sample
 and compares it with the enrolled reference. The ACU \textbf{SHALL} bind the
 reference's FASC-N and the comparison result to the current TWIC authentication
-transaction before completing identity verification. This workflow uses the
-PACS biometric subsystem's capture and comparison interface.
+transaction before completing identity verification.
 
 Picture verification uses the verified reference image and its bound FASC-N
 under TWIC Part~3, Sections~4.4.7--4.4.8: Mode~5 combines CHUID verification
@@ -562,36 +708,75 @@ supplies only the raw key value to LOADTPK for the next biometric operation
 in the current presentation.
 
 For modes requiring active card authentication, Legacy TWIC uses its PIV
-application's card-authentication key, whereas NextGen provides a key in the
+application's card-authentication key, whereas NEXGEN provides a key in the
 TWIC application. An application switch clears the previous application's
 security state, so any subsequent PIV PIN verification must apply to the
 newly selected PIV context.
 
-\paragraph{Informative TWIC Mode 4 composition}\label{sec:twic-mode4}
-TWIC Part~3, Section~4.4.6, combines Active Card Authentication and fingerprint
-verification. The ACU first completes TWIC ACA and card-validity checks, then
-selects the TWIC application using PIVSELECT, obtains the TPK, loads it when
-supplied by the ACU, and requests PIVBIOMATCH with Biometric Type \code{0x01}
-and Match Mode \code{0x00}. For Legacy cards this selection returns from the PIV
-application used for ACA to the TWIC application used for fingerprints.
-The ACA profile's presentation-continuity rules apply throughout this sequence.
+\paragraph{TWIC Mode 4 inspection}\label{sec:twic-mode4}
+TWIC Part~3, Section~4.4.6, combines Active Card Authentication (ACA)
+and fingerprint verification. The ACU \textbf{SHALL} complete TWIC ACA
+and card-validity checks before requesting a comparison. The ACA
+conformance boundary in paragraph~\ref{sec:twic-aca-conformance} applies
+to Mode~4. The ACU and PD \textbf{SHALL} be configured for Mode~4 on
+the selected reader before beginning this workflow. For Legacy cards
+the ACU uses PIVSELECT to return from the
+PIV application used for ACA to the TWIC application used for
+fingerprints. The same presentation \textbf{SHALL} continue throughout.
 
-The ACU uses the enrollment record identified by the PIVBIOMATCHR hash, validates
-its signed biometric reference and document-signer trust under
-paragraph~\ref{sec:biometric-validation}, and binds its FASC-N to the ACA-certified
-FASC-N. For initial or updated enrollment, PIVGETDATA supplies the CHUID
-document-signer certificate from object \code{5FC102} and the encrypted
-fingerprint record from object \code{DFC103}. This composes the biometric checks
-with ACA for the card-template path in 33~CFR~101.520(c)(1). The ACU combines
-successful card authentication, expiration/CCL checks, and fingerprint verification
-before applying access policy.
+Before requesting PIVBIOMATCH, the ACU \textbf{SHALL} use PIVGETDATA
+to obtain the encrypted fingerprint reference (object \code{DFC103},
+tag \code{0xBC}) on that presentation. The ACU \textbf{SHALL} validate
+the reference under paragraph~\ref{sec:biometric-validation}. It obtains
+the document-signer certificate from the CHUID signature field (object
+\code{5FC102}), validates the path to a trusted anchor and the
+\texttt{id-TWIC-content-signing} extended key usage, and verifies the
+CBEFF signature with that certificate's public key. The FASC-N in
+the CBEFF signed attributes \textbf{SHALL} match the ACA-certified FASC-N.
+The CHUID supplies the signer certificate. The ACA certificate supplies
+the identity. The ACU \textbf{MAY} reuse current enrollment-time validation
+if the encrypted reference read on this presentation matches the retained
+hash and the signed FASC-N matches the ACA-certified FASC-N.
+For validation during the presentation, the ACU requires access to the
+TPK from a permitted source. If the ACU cannot establish the required
+reference validation, it \textbf{SHALL} end Mode~4 before requesting a match.
+
+For Mode~4, the PD \textbf{SHALL} retain the complete encrypted
+tag \code{0xBC} value from its most recent completed delivery of that
+object. It \textbf{SHALL} bind the value to the current presentation,
+selected application, and Secure Channel. A new read of the object
+invalidates the previous value; an incomplete read supplies no reference.
+The PD \textbf{SHALL} discard the retained value on ABORT or loss of any
+of those bindings.
+
+The ACU supplies the TPK using PIVLOADTPK when required and requests
+PIVBIOMATCH with Biometric Type \code{0x01} and Match Mode \code{0x00}.
+For Mode~4 the PD \textbf{SHALL} use that retained value for the
+comparison. If it has no retained value for the current presentation,
+it \textbf{SHALL} return PIVBIOMATCHR Result \code{0x0A} without comparing
+a sample. Before accepting success, the ACU \textbf{SHALL} confirm that
+the PIVBIOMATCHR hash identifies the encrypted reference it validated
+before the request.
+
+A PD configured for Mode~4 \textbf{SHALL} handle nonmatch retries within
+the same PIVBIOMATCH operation and uninterrupted presentation. It prompts
+for another sample using the same reference without rereading the card.
+A configured limit of \(n\) comparisons includes the initial comparison
+and \(n-1\) retries. A successful comparison on the \(n\)th attempt completes
+the operation successfully. After \(n\) nonmatches the PD \textbf{SHALL}
+return terminal nonmatch without comparing another sample for that
+presentation, including after a new PIVBIOMATCH command. The ACU
+\textbf{SHALL} reject that presentation.
+The ACU combines successful card authentication, expiration
+and CCL checks, and fingerprint verification before applying access policy
+for the card-template path in 33~CFR~101.520(c)(1).
 For a holder unable to provide a valid live sample, the operator-managed path in
 33~CFR~101.520(c)(2) requires PIN entry and visual TWIC inspection.
 
 \subsection{PIV Biometric Match Reply (osdp\_PIVBIOMATCHR)}
 
 After \texttt{osdp\_PIVBIOMATCH} completes, the PD reports the result as a
-Secure Channel~3.0-protected poll response using reply code \code{0x87}
+Secure Channel-protected poll response using reply code \code{0x87}
 (tentative). Paragraph~\ref{sec:osdp-security} governs channel loss before delivery.
 
 \input{tables/osdp-pivbiomatchr}
@@ -606,20 +791,27 @@ Decryption supplies the reference used for comparison; it does not change the
 reply's hash input.
 
 For off-card authentication, the ACU validates the signed reference and binds
-its identity under paragraph~\ref{sec:biometric-validation}. To obtain cryptographic
-proof associated with an on-card biometric success, the ACU \textbf{SHALL} perform
-an additional authentication using an appropriately verified credential key after
-the successful on-card comparison.
+its identity under paragraph~\ref{sec:biometric-validation}. For PIV on-card
+authentication (OCC-AUTH), the PD \textbf{SHALL} return Result \code{0x09}
+only after the protected biometric VERIFY returns a successful comparison.
+The ACU applies its policy to the authenticated credential and its bound
+comparison result. If SM is unavailable or VERIFY response authentication
+fails, the PD \textbf{SHALL} use the corresponding failure path. An
+unprotected comparison followed by a separate card-key proof does not
+satisfy OCC-AUTH. See SP~800-73-5 Part~1, Appendix~B.1.4.
 
 \input{tables/osdp-pivbiomatch-results}
 
 \subsection{TWIC Privacy Key Load (osdp\_PIVLOADTPK)}
 
-The \texttt{osdp\_PIVLOADTPK} command (command code \code{0xAC}, tentative) supplies a TWIC Privacy Key (TPK) for the next accepted biometric operation against the currently presented TWIC credential. Function Code~14 is the biometric-support compliance byte; before using this command, controllers \textbf{SHOULD} verify that Function Code~14 advertises the OSDP~3.0 biometric command set and the relevant biometric modality bits for the intended TWIC operation.
+The \texttt{osdp\_PIVLOADTPK} command (command code \code{0xAC}, tentative) supplies a TWIC Privacy Key (TPK) for the next accepted biometric operation against the currently presented TWIC credential. Before issuing PIVLOADTPK, the ACU \textbf{SHALL} confirm Function Code~17
+mask \code{0x10} and the corresponding Enhanced comparison capability in
+Function Code~14.
 
 \input{tables/osdp-loadtpk}
 
-The command and its completion \textbf{SHALL} use Secure Channel~3.0 with
+The PD \textbf{SHALL} check the Presentation Identifier as specified in
+paragraph~\ref{sec:piv-presentation}. The command and its completion \textbf{SHALL} use Secure Channel with
 deployment-specific keys under paragraph~\ref{sec:osdp-security}. The PD checks
 this condition before storing, clearing, or using the supplied TPK.
 
@@ -627,7 +819,8 @@ The \emph{TPK} field \textbf{SHALL} contain exactly 16 bytes of raw AES-128 key
 material, as specified in \emph{TWIC Specification, Part~2}, Section~4.6.2.
 It carries only the key value, excluding TLV tags and lengths, the algorithm
 identifier, the key index, and any hexadecimal text encoding. The command payload,
-including \emph{CMND} and the 16-byte key, is exactly \code{0x11} bytes.
+including \emph{CMND}, the Presentation Identifier and the key, is
+exactly \code{0x15} octets.
 
 The PD \textbf{SHALL} accept the key only with a credential present and its
 TWIC application selected with Data Model \code{0x02}. A missing credential
@@ -639,22 +832,41 @@ receives \texttt{osdp\_NAK} function-not-supported.
 The loaded key belongs to that uninterrupted presentation and the next accepted
 TWIC biometric operation. The PD \textbf{SHALL} zeroize it when that operation
 completes or fails, on ABORT (including while idle), credential removal,
-application or PIVMODE change, Secure Channel~3.0 loss or replacement, PD reset,
+application or PIVMODE change, Secure Channel loss or replacement, PD reset,
 or tamper detection. Loading a replacement zeroizes the previous key. Each
 subsequent biometric operation requires a fresh key load or retrieval from a
 permitted source for the current credential. Decryption and result handling
 follow paragraph~\ref{sec:twic-reference}.
 
+\paragraph{Retry after a biometric failure}
+The commanded retry procedure below applies outside the Mode~4 nonmatch
+sequence in paragraph~\ref{sec:twic-mode4}.
+The ACU retries within the current uninterrupted presentation using
+\texttt{PIVLOADTPK} $\rightarrow$ ACK $\rightarrow$ \texttt{PIVBIOMATCH}
+$\rightarrow$ failure/timeout $\rightarrow$ TPK zeroization
+$\rightarrow$ fresh \texttt{PIVLOADTPK} $\rightarrow$ ACK
+$\rightarrow$ \texttt{PIVBIOMATCH}.
+The ACU \textbf{SHALL} obtain completion of the fresh key load before
+issuing the retry. A PD that retrieves the key from a permitted source for
+the current credential \textbf{SHALL} retrieve it afresh before the retry.
+With neither a fresh load nor permitted retrieval available, the retry
+produces PIVBIOMATCHR Result \code{0x07}. Presentation, application, or channel
+changes require re-establishing the corresponding credential context before
+loading the key and retrying. Normal OSDP retransmission replays the prior
+reply and preserves a key loaded for the next operation; it performs the
+biometric operation once.
+
 \subsection{PIV VCI Pairing Code Transmit (osdp\_PIVXMITPAIRING)}
 
 The \texttt{osdp\_PIVXMITPAIRING} command (command code \code{0xAD}, tentative)
 submits an eight-digit pairing code to the selected contactless PIV application
-over established credential SM. The ACU \textbf{SHALL} send it over OSDP Secure Channel~3.0. Credential SM, PIVMODE flag \code{0x02}, and credential support
+over established credential SM. The ACU \textbf{SHALL} send it over OSDP Secure Channel. Credential SM, PIVMODE flag \code{0x02}, and credential support
 for VCI are prerequisites.
 
 \input{tables/osdp-xmitpairing}
 
-The pairing code contains eight ASCII digits (\texttt{'0'}-\texttt{'9'}).
+The Presentation Identifier is checked as specified in
+paragraph~\ref{sec:piv-presentation}. The pairing code contains eight ASCII digits (\texttt{'0'}-\texttt{'9'}).
 The PD accepts a valid request with \texttt{osdp\_ACK}. When pairing is required,
 the PD submits the code using PIV \texttt{VERIFY}, reference \code{0x98}, protected
 by the established SM context. Success completes with \texttt{osdp\_CARDSTATUSR}
@@ -676,8 +888,8 @@ restart before further credential data or authentication commands.
 The PD \textbf{SHALL} return \code{0x0002} (smart-card timeout) without SW1/SW2
 and \textbf{SHALL NOT} retry VERIFY automatically.
 While pairing is pending,
-the ACU sends only \texttt{osdp\_POLL} or \texttt{osdp\_ABORT}. Competing commands
-receive \texttt{osdp\_NAK} \code{0x09} (unable to process command).
+the deferred completion rules apply at the address of the PD processing
+the request.
 
 The PD \textbf{SHALL} clear the transient pairing code on completion, failure,
 cancellation, or loss of its credential context. \texttt{osdp\_ABORT} completes
@@ -687,14 +899,14 @@ resubmitting the pairing code.
 
 \paragraph{OSDP security preconditions}\label{sec:osdp-security}
 Trust-anchor load/status, pairing-code transmit, credential SM establishment,
-and PIV operations that depend on SM or VCI \textbf{SHALL} require Secure
-Channel~3.0 between the ACU and PD with deployment-specific keys. Secure
-Channel~3.0 provides confidentiality and integrity for the protected OSDP commands
+and PIV operations that depend on SM or VCI use the OSDP link protection in
+Section~\ref{sec:osdp-secure-channel}. It provides confidentiality and integrity for
+the protected OSDP commands
 and replies. Credential SM protects the PD-to-card exchange. A security-precondition
-failure returns \texttt{osdp\_PIVERROR} \code{0x0006} (Secure Channel~3.0 required).
+failure follows the channel error rules in Section~\ref{sec:osdp-secure-channel}.
 
 \paragraph{Protection of TPKs and biometric data on the OSDP link}
-The ACU and PD \textbf{SHALL} use an active Secure Channel~3.0 session with
+The ACU and PD \textbf{SHALL} use an active Secure Channel session with
 deployment-specific keys for \texttt{osdp\_PIVLOADTPK},
 \texttt{osdp\_PIVBIOMATCH}, and every \texttt{osdp\_PIVBIOMATCHR}, including
 failure results. Factory/default keys do not satisfy this requirement.
@@ -717,9 +929,9 @@ objects and their container identifiers.
 The ACU \textbf{SHALL} protect each request before transmitting its payload.
 The PD \textbf{SHALL} check both session state and protected-message status before
 processing a protected command and before releasing each reply or multipart
-fragment. An absent Secure Channel~3.0 session, an unprotected request or poll,
-or use of factory/default keys produces PIVERROR \code{0x0006}, with the
-command's normal error timing and without credential work or sensitive reply data.
+fragment. An absent Secure Channel session, an unprotected request or poll,
+or use of factory/default keys prevents credential work and sensitive reply delivery.
+PIVERROR \code{0x0006} is sent only as permitted by Section~\ref{sec:osdp-secure-channel}.
 The security precondition takes precedence over a command-specific biometric
 result. A local channel failure has no credential status word. A failed per-message
 security check terminates the protected operation and discards pending sensitive
@@ -731,14 +943,12 @@ If the session is lost or replaced before delivery completes, the PD
 biometric data, and discard retransmission replies containing protected data.
 The ACU \textbf{SHALL} discard partial results from the ended session. Both
 parties \textbf{SHALL} require a fresh protected request in the new session.
-These requirements protect the ACU--PD link against line tapping, including
-when the card's biometric object is already encrypted with the TPK.
 
 \paragraph{Biometric data lifetime}
 The PD \textbf{SHALL} keep reference records, decrypted CBEFF data, live
 samples, and derived probes in volatile working memory for the current operation
 and zeroize them on completion, failure, ABORT, credential removal, application
-or PIVMODE change, PD reset, tamper detection, or Secure Channel~3.0 loss or
+or PIVMODE change, PD reset, tamper detection, or Secure Channel loss or
 replacement. Logs \textbf{SHALL} contain only outcomes and non-biometric
 transaction metadata. Sensitive reply bytes needed for multipart delivery or
 OSDP retransmission \textbf{SHALL} be retained only for that delivery/replay
@@ -752,7 +962,59 @@ Sections~4.4.5--4.4.6, permits verified enrollment references in the back end.
 
 \subsection{Set PIV Mode (osdp\_PIVMODE)}\label{sec:pivmode}
 
-The \texttt{osdp\_PIVMODE} command (command code \code{0xAE}, tentative) defines the operating context for PIV, TWIC, and related credential transactions. OSDP~3.0 replaces the OSDP~2.2 “Application + AID” fields with a configuration payload that includes a required Global Interface Mask byte, PIV Auto challenge parameters when autonomous operation is enabled, and a TLV list of configuration descriptors so controllers can specify multiple application profiles, preferred interfaces, and optional Application Identifiers. PDs \textbf{SHALL} advertise support via Function Code~12 bit~\code{0x04} (Enhanced PIV).
+The \texttt{osdp\_PIVMODE} command (code \code{0xAE}, tentative)
+controls Enhanced PIV and selects the applications and interfaces used for
+credential operations.
+
+\paragraph{Enablement and disablement}\label{sec:piv-profile-control}
+The profile control form uses the multipart header and a single three-octet
+fragment. The ACU \textbf{SHALL} set \emph{MpSizeTotal} and
+\emph{MpFragmentSize} to \code{0x0003}, and \emph{MpOffset} to
+\code{0x0000}. The fragment contains the following fields in order. A receiver \textbf{SHALL}
+identify the control form by the three-octet total or the Form value at
+offset zero. It \textbf{SHALL} interpret continuation fragments of a credential
+configuration as configuration data.
+
+\begin{SimpleTable}{PIVMODE Profile Control Fragment}{3}
+  {|L{0.27\SimpleUsableWidth}|L{0.16\SimpleUsableWidth}|L{0.57\SimpleUsableWidth}|}
+  {\TableHeaderCell{Field} & \TableHeaderCell{Size} & \TableHeaderCell{Value}}
+  Form & \code{0x01} octet & \code{0x80} (profile control). \\\hline
+  Reserved & \code{0x01} octet & \code{0x00}. \\\hline
+  Profile Revision & \code{0x01} octet & \code{0x01} enables revision 1. \code{0x00} disables Enhanced PIV. \\\hline
+\end{SimpleTable}
+
+This control form does not contain PIV Mode Flags, a configuration count or
+a configuration entry. It uses the prospective revision's Secure Channel
+protection. The PD \textbf{SHALL} accept it only after returning the Enhanced
+capability reply and exchanging receive limits in the current Secure Channel
+for the addressed PD. Before requesting a transition, the ACU \textbf{SHALL}
+complete or cancel any outstanding operation at that address. The PD
+\textbf{SHALL} reject incorrect lengths with base \texttt{osdp\_NAK}
+\code{0x02}, and invalid values, unsupported revisions or a pending operation
+with base \texttt{osdp\_NAK} \code{0x09}.
+
+Successful enablement is acknowledged by a protected \texttt{osdp\_ACK}.
+The ACU \textbf{SHALL} wait for that acknowledgement before using the
+Enhanced PIV command or reply formats. Enablement does not install a
+credential configuration or arm an automatic operation. The ACU may
+provision trust anchors before installing a configuration. The PD
+\textbf{SHALL} acknowledge another valid enable request for its enabled
+revision without restarting the profile or changing credential state.
+
+Successful disablement is also acknowledged by a protected
+\texttt{osdp\_ACK}. The PD \textbf{SHALL} clear its Enhanced PIV
+enablement, configuration, transient credential context and queued Enhanced
+results on disablement, reset or Secure Channel loss or replacement.
+Stored trust anchors persist according to their storage policy.
+The base command and reply formats apply whenever Enhanced PIV is disabled.
+An exact control retransmission replays the previous reply. If a control
+request's outcome cannot be resolved using the base retransmission
+procedure, the ACU \textbf{SHALL} restart the Secure Channel for this PD.
+
+\paragraph{Credential configuration}
+Once enabled, the ACU uses the configuration form below. The PD
+\textbf{SHALL} reject this form with base \texttt{osdp\_NAK} \code{0x09}
+if Enhanced PIV is disabled.
 
 \input{tables/osdp-pivmode}
 
@@ -773,10 +1035,10 @@ The reassembled configuration data begins at \emph{MpOffset}~\code{0x0000} with
 \emph{PIV Mode Flags}, followed by the configuration count (1-32) and the required Global
 Interface Mask byte. \emph{MpSizeTotal} counts all configuration data from \emph{PIV Mode
 Flags} through the final TLV byte. If and only if PIV Auto is enabled in \emph{PIV Mode Flags},
-the Global Interface Mask is followed by the Series Counter, Sequence Counter, and fixed
-32-byte Supplemental Entropy field before the TLV list. When PIV Auto is not enabled, those
-three conditional fields are absent and the TLV list begins immediately after the Global
-Interface Mask. Each configuration appears as a TLV:
+the ACU \textbf{SHALL} include the Series Counter, Sequence Counter and
+32-octet Challenge Derivation Key after the Global Interface Mask and before
+the TLV list. The ACU \textbf{SHALL} omit these three fields when the flag is clear. Each
+Configuration Entry is encoded as a TLV.
 
 The configuration count \textbf{SHALL} equal the number of complete Configuration Entry
 TLVs in the reassembled payload. Consequently, \emph{MpSizeTotal} \textbf{SHALL} be at
@@ -819,16 +1081,20 @@ Length without Auto, or \code{0x04} plus AID Length with Auto. The key reference
 to that entry; there is no configured algorithm byte and no implicit key default.
 The earlier Auto entry layout without the key reference \textbf{SHALL} be rejected,
 not guessed or interpreted as selecting \code{0x9E}.
+Both peers must implement this revision of Auto. Function Code~12 does not
+negotiate earlier draft challenge derivations. A failed proof \textbf{SHALL NOT}
+trigger fallback to an earlier derivation.
 
 PDs process configuration entries in order, applying the global mask before honouring each
 entry's mask. Once an application has been selected for an Auto attempt, failure of discovery,
 a security prerequisite, or authentication \textbf{SHALL NOT} cause selection of another
 entry, key, or interface. Invalid masks, unknown data-model identifiers, unsupported Auto
 models, invalid key references, or
-malformed TLVs return \texttt{osdp\_PIVERROR} \code{0x0005}; unmet channel requirements
-return \code{0x0006}; multi-part framing errors return \code{0x0007}; insufficient
+malformed TLVs return \texttt{osdp\_PIVERROR} \code{0x0005}; multi-part framing
+errors return \code{0x0007}; insufficient
 configuration storage returns \code{0x1021}. The PD \textbf{SHALL} validate the complete
 reassembled command before replacing a configuration or clearing its credential context.
+Channel prerequisite failures follow Section~\ref{sec:osdp-secure-channel}.
 Rejected configuration preserves the installed configuration and valid security state.
 The final fragment receives \texttt{osdp\_ACK} only after complete validation and acceptance;
 credential work for the newly accepted Auto attempt begins after that ACK.
@@ -856,12 +1122,14 @@ guessed algorithm or a different signature encoding.
   {\TableHeaderCell{Subject public key} & \TableHeaderCell{Algorithm} & \TableHeaderCell{Digest profile} & \TableHeaderCell{Digest bytes}}
   \label{tab:pivauto-profiles}
   RSA-2048 & \code{0x07} & SHA-256 & \code{0x20} \\\hline
-  RSA-3072 & \code{0x05} & SHA-384 & \code{0x30} \\\hline
+  RSA-3072 & \code{0x05} & SHA-256 & \code{0x20} \\\hline
   EC named curve P-256 & \code{0x11} & SHA-256 & \code{0x20} \\\hline
   EC named curve P-384 & \code{0x14} & SHA-384 & \code{0x30} \\\hline
 \end{SimpleTable}
 
-This table fixes this proposal's Auto digest choice, independently of the issuer's signature.
+Auto uses SHA-256 for RSA and P-256. P-384 uses SHA-384 to supply the
+384-bit input tested by SP~800-78-5, Table~11. The issuer's certificate
+signature algorithm does not determine the Auto digest.
 A missing or malformed certificate produces Result \code{0x03}; an unsupported subject-key
 algorithm, size, curve, or Auto profile produces Result \code{0x04}. Neither permits another
 key or symmetric authentication as fallback. The PD reports the discovered PIV identifier
@@ -873,12 +1141,12 @@ algorithm-acceptance, and access-decision responsibilities.
 \paragraph{TWIC Mode 2 Active Card Authentication}\label{sec:pivauto-twic}
 For a TWIC entry with AID Length zero, the PD \textbf{SHALL} select the common nine-byte
 prefix \code{A00000036720000001}; a supplied AID is honoured instead. Full selected AIDs
-\code{A000000367200000010103} and \code{A000000367200000010104} identify NextGen V8
+\code{A000000367200000010103} and \code{A000000367200000010104} identify NEXGEN V8
 and V10, respectively; \code{A000000367200000010101} identifies Legacy. A prefix, absent certificate, or failed authentication \textbf{SHALL NOT}
 be treated as evidence of Legacy. The PD \textbf{SHALL} obtain positive full-AID generation
 evidence from the SELECT response; unavailable evidence produces Result \code{0x03}, and
 an unsupported major version produces Result \code{0x04}, without guessing.
-For NextGen V8 and V10, the PD \textbf{SHALL} read the certificate and perform
+For NEXGEN V8 and V10, the PD \textbf{SHALL} read the certificate and perform
 \code{0x9E} authentication in the TWIC application. For another valid, non-reserved
 minor version within major version \code{0x01}, the PD \textbf{SHALL} retain the TWIC
 application and attempt the same certificate-based route, subject to the existing
@@ -892,8 +1160,8 @@ application's access and state-clearing rules apply. CARDSTATUSR reports the act
 AID. These routes follow TWIC Part~2, Sections~4.1, 4.4.2, 4.7.1, and~7.5,
 Appendices~C and~J, and TWIC Part~3, Appendix~D.3.
 
-For GET DATA, the PD \textbf{SHALL} use the explicit response-length and
-continuation rules in paragraph~\ref{sec:card-response-length} to retrieve the
+For GET DATA, the PD \textbf{SHALL} use the
+\hyperref[sec:card-response-length]{response-length and continuation rules} to retrieve the
 complete object. TWIC Part~2, Section~5.2 and Appendix~E, provide the
 application-specific data-object and response-processing descriptions. Authentication command and response chaining follow
 Section~5.3 and Appendix~E. A partial Dynamic Authentication Template is not success.
@@ -901,8 +1169,9 @@ For TWIC ACA, the PD \textbf{SHALL} obtain the 25-byte FASC-N from the Card
 Authentication Certificate's subjectAltName \code{twicFASC-N} entry
 (OID \code{1.3.6.1.4.1.29138.6.6}), as specified by TWIC Part~3,
 Section~4.4.4, items~10 and~14. Missing, malformed, or multiple FASC-N entries
-produce Result \code{0x03}. The PD \textbf{SHALL} encode the UUID field as sixteen
-zero bytes in both the attempt template and PIVSTATUS. PIV entries obtain their
+produce Result \code{0x03}. The TWIC challenge context has no UUID field.
+The PD \textbf{SHALL} set the UUID slot in PIVSTATUS to sixteen zero bytes.
+PIV entries obtain their
 FASC-N and nonzero UUID/GUID from CHUID object \code{5FC102}.
 The TWIC ACA subject-key profiles are RSA-2048 (\code{0x07}, SHA-256) and
 ECC P-384 (\code{0x14}, SHA-384); another subject-key profile produces
@@ -962,12 +1231,37 @@ Execute remains prohibited while PIV Auto is enabled. Removal and a new presenta
 ordinary PIVMODE reapplication, starts a new attempt when counters are available. Ordinary
 reapplication follows mode-change clearing; loading an anchor alone does not restart Auto.
 
-PIV Auto configuration \textbf{SHALL} be accepted only when OSDP Secure Channel~3.0 is active and the channel is not using a factory/default SCBK or other factory key material. A PD \textbf{SHALL} reject PIV Auto configuration or execution with \texttt{osdp\_PIVERROR} \code{0x0006} (Secure Channel~3.0 required) when these preconditions are not met.
+The ACU and PD \textbf{SHALL} bind the Auto configuration, pending proofs,
+and Resume eligibility to the Secure Channel session that carried the
+configuration. When that session ends, both endpoints \textbf{SHALL} erase
+the Challenge Derivation Key and discard pending proofs and Resume state.
+The PD \textbf{SHALL} suspend Auto until it accepts an ordinary Auto PIVMODE
+in the new session. Series values remain subject to the non-reuse requirement.
+The PD \textbf{SHALL} also erase the key and suspend Auto on reset, tamper
+detection, or acceptance of PIVMODE with bit~0 of PIV Mode Flags clear.
+
+\paragraph{Challenge derivation key}
+Each ordinary Auto PIVMODE or Resume \textbf{SHALL} carry a fresh, independent
+32-octet Challenge Derivation Key generated by the ACU using a cryptographic
+random bit generator. The ACU \textbf{SHALL} generate another key if the result
+consists of 32 zero octets. The PD \textbf{SHALL} reject an all-zero key with
+PIVERROR \code{0x0005}.
+Each fragment containing any part of the key \textbf{SHALL} be encrypted and
+authenticated over the Secure Channel. Both endpoints \textbf{SHALL} keep the
+key in volatile memory, exclude it from logs, and erase superseded keys and
+plaintext buffers containing them when no longer required.
+
+The ACU \textbf{SHALL} retain the installed and proposed keys until it
+authenticates the configuration outcome. It selects the key for verification
+using the accepted configuration and the expected Series and Sequence values.
+The ACU \textbf{SHALL} erase the proposed key if the PD rejects the
+configuration. A retransmission carries the original key and preserves
+the installed configuration.
+If retransmission cannot resolve acceptance, the ACU \textbf{SHALL} end the
+session, erase both keys, and establish a fresh configuration.
 
 \paragraph{Counter ownership and exhaustion}\label{sec:pivauto-counters}
-Ordinary Auto PIVMODE supplies a Series, an initial Sequence, and fixed-width 32-byte
-Supplemental Entropy. All-zero entropy is permitted but not recommended. The ACU
-\textbf{SHALL} allocate a fresh Series for every ordinary Auto configuration and prevent
+The ACU \textbf{SHALL} allocate a fresh Series for every ordinary Auto configuration and prevent
 its reuse for the same PD across ACU or PD restart. Within that Series, the PD
 \textbf{SHALL} reserve the next unused Sequence before every attempt, including presentation
 preparation and accepted Resume. The supplied initial Sequence is used first; each reservation
@@ -989,7 +1283,7 @@ and Sequence, four bytes each, least-significant byte first. It \textbf{SHALL} o
 after all Configuration Entry TLVs, and only with Auto enabled. Its presence requests Resume;
 absence retains ordinary PIVMODE clearing. It is transient metadata, not installed
 configuration. Header Series \textbf{SHALL} equal the installed Series; header Sequence
-\textbf{SHALL} equal its exact next unused value. Supplemental Entropy may change; flags,
+\textbf{SHALL} equal its next unused value. Resume supplies a fresh Challenge Derivation Key. Flags,
 global mask, count, entry order, models, entry masks, AIDs, and key references \textbf{SHALL}
 otherwise match the installed configuration exactly.
 
@@ -1013,90 +1307,136 @@ Removal after acceptance returns Result \code{0x01}; SM failure follows existing
 rules.
 
 Before acceptance, malformed Resume, changed configuration, invalid counters, or exhaustion
-return PIVERROR \code{0x0005}; unmet channel requirements return \code{0x0006}; an absent
+return PIVERROR \code{0x0005}; an absent
 credential returns \code{0x1026}; stale or invalidated context returns \code{0x1023}; another
 operation or undelivered completion returns NAK \code{0x09} (busy). Rejection starts no attempt
 and consumes no counters or valid security state. Normal OSDP retransmission of the same
 authenticated command bytes in the same session and OSDP sequence context replays the cached
 ACK or completion without another reservation or card operation. The same logical Resume
 sent with a new OSDP sequence is a new request and cannot reuse consumed eligibility.
+Channel prerequisite failures follow Section~\ref{sec:osdp-secure-channel}.
 
-The PIV Auto challenge \textbf{SHALL} be derived from the active Secure Channel~3.0 session key material using two KMAC256 operations. First, the PD
-derives a 32-byte PIV Auto KDK with key material formed by concatenating
-\code{S-ENC}, \code{S-MAC1}, and \code{S-MAC2}; empty input data; output length
-32 bytes; and customization string \code{OSDP-PIV-AUTO-KDK-v1}. Second, the PD
-derives the PIV-entry challenge digest using the PIV Auto KDK as the KMAC key, the
-fixed-width template as input data, output length \code{L}, and customization
-string \code{OSDP-PIV-AUTO-CHALLENGE-v1}. The template \textbf{SHALL} be exactly
-\code{0x61} bytes in Table~\ref{tab:pivauto-challenge} order, with no implicit padding or
-length prefixes. Output length \code{L} and digest profile follow
-Table~\ref{tab:pivauto-profiles}. PIV entries \textbf{SHALL} use the successfully
-read nonzero UUID/GUID; TWIC ACA entries \textbf{SHALL} use sixteen zero bytes. PIV Auto challenge derivation
-\textbf{SHALL NOT} use static factory keys.
+\paragraph{Auto challenge derivation}\label{sec:pivauto-challenge-derivation}
+The PD and ACU \textbf{SHALL} use the Challenge Derivation Key as the AES-256-CMAC
+key in NIST SP~800-108 Rev.~1, Section~4.1, counter mode. For block index
+\code{i} starting at one, compute CMAC over the concatenation
+\code{[i] || Label || 00 || Context || [L]}. Both bracketed integers are
+32-bit unsigned big-endian values. The separator is one zero octet, and
+\code{L} is the requested output length in bits. \emph{Label} is the ASCII
+string specified for the entry below, without a terminator. \emph{Context}
+is the exact byte sequence defined by the Data Model, without
+implicit padding or length fields. Concatenate the 16-byte CMAC blocks in
+index order and take the leftmost \code{L} bits. The Challenge Derivation Key
+\textbf{SHALL} be independent of the OSDP session keys.
 
-\begin{SimpleTable}{Normative PIV Auto KMAC Challenge Template}{3}
+\begin{SimpleTable}{Normative PIV Auto Challenge Context}{3}
   {|L{0.34\SimpleUsableWidth}|K{0.16\SimpleUsableWidth}|L{0.50\SimpleUsableWidth}|}
   {\TableHeaderCell{Field, in order} & \TableHeaderCell{Bytes} & \TableHeaderCell{Encoding}}
   \label{tab:pivauto-challenge}
-  Template label and version & \code{0x0E} & ASCII \code{OSDP-PIV-AUTO}, followed by byte \code{0x01}. \\\hline
+  Template label and version & \code{0x0E} & ASCII \code{OSDP-PIV-AUTO}, followed by byte \code{0x02}. \\\hline
   Series Counter & \code{0x04} & Reserved Series, least-significant byte first. \\\hline
   Sequence Counter & \code{0x04} & Reserved Sequence, least-significant byte first. \\\hline
   FASC-N & \code{0x19} & Raw credential bytes. \\\hline
-  UUID/GUID & \code{0x10} & PIV: successfully read, nonzero credential UUID/GUID. TWIC ACA: sixteen zero bytes. \\\hline
+  UUID/GUID & \code{0x10} & Successfully read, nonzero PIV credential UUID/GUID. \\\hline
   Authentication Key Reference & \code{0x01} & Configured key reference for this attempt. \\\hline
   Algorithm Identifier & \code{0x01} & Discovered subject-key identifier. \\\hline
-  Supplemental Entropy & \code{0x20} & Exact configured or resumed \code{0x20}-byte value. \\\hline
 \end{SimpleTable}
 
-For PIV entries using RSA, the PD \textbf{SHALL} encode the KMAC digest with
-EMSA-PKCS1-v1\_5, the profile's SHA-256 or SHA-384 DigestInfo, and a block matching
-the discovered modulus length. The KMAC output is already the message hash. For PIV
-entries using EC, it \textbf{SHALL} submit the 32- or 48-byte digest directly.
-TWIC entries use the challenge construction below.
+For Data Model \code{0x01}, use the \code{0x41}-byte context in
+Table~\ref{tab:pivauto-challenge}, label \code{OSDP-PIV-AUTO-CHALLENGE-v2},
+and \code{L = 256}. Hash the resulting 32-byte message as specified in
+Table~\ref{tab:pivauto-profiles}. For either RSA modulus size, the PD
+\textbf{SHALL} encode the digest using EMSA-PKCS1-v1\_5 with SHA-256
+DigestInfo and the discovered modulus length. For ECC, the PD
+\textbf{SHALL} submit the digest directly. The ACU \textbf{SHALL} independently
+recompute the message and digest and verify the signature with the discovered
+public key. TWIC entries use the following construction.
 GENERAL AUTHENTICATE uses discovered P1, configured key reference P2, and tag \code{0x7C}
 containing empty \code{0x82} and \code{0x81} carrying the encoded input. The returned
 \code{0x7C} template is preserved whole, excluding transport status words.
 
 \paragraph{TWIC Auto challenge construction}\label{sec:pivauto-twic-challenge}
 For Data Model \code{0x02}, the PD \textbf{SHALL} derive a \code{0x7F}-byte
-pseudorandom challenge \code{C} using KMAC256 with the PIV Auto KDK as key, the
-exact Table~\ref{tab:pivauto-challenge} template as input, output length 127 bytes,
-and customization string \code{OSDP-TWIC-AUTO-CHALLENGE-v1}. The Series and
+pseudorandom challenge \code{C}, using label
+\code{OSDP-TWIC-AUTO-CHALLENGE-v1}, \code{L = 1016}, and the
+\code{0x32}-byte context in Table~\ref{tab:twic-auto-challenge}. The Series and
 Sequence allocation rules provide a fresh input for each attempt.
 
+\begin{SimpleTable}{Normative TWIC Auto Challenge Context}{3}
+  {|L{0.34\SimpleUsableWidth}|K{0.16\SimpleUsableWidth}|L{0.50\SimpleUsableWidth}|}
+  {\TableHeaderCell{Field, in order} & \TableHeaderCell{Bytes} & \TableHeaderCell{Encoding}}
+  \label{tab:twic-auto-challenge}
+  Template label and version & \code{0x0F} & ASCII \code{OSDP-TWIC-AUTO} followed by \code{0x01}. \\\hline
+  Series Counter & \code{0x04} & Reserved Series, least-significant byte first. \\\hline
+  Sequence Counter & \code{0x04} & Reserved Sequence, least-significant byte first. \\\hline
+  Certified FASC-N & \code{0x19} & Raw \texttt{twicFASC-N} from the Card Authentication Certificate. \\\hline
+  Authentication Key Reference & \code{0x01} & \code{0x9E}. \\\hline
+  Algorithm Identifier & \code{0x01} & \code{0x07} (RSA-2048) or \code{0x14} (P-384). \\\hline
+\end{SimpleTable}
+
 The PD \textbf{SHALL} compute \code{D = SHA-256(C)} for RSA-2048 or
-\code{D = SHA-384(C)} for ECC P-384. Following TWIC Part~2, Section~5.3, it
-\textbf{SHALL} encode \code{D} with SHA-256 DigestInfo and EMSA-PKCS1-v1\_5 padding
-for RSA-2048, or supply \code{D} as the prehashed ECDSA input for ECC P-384.
+\code{D = SHA-384(C)} for ECC P-384. For RSA-2048, the PD \textbf{SHALL}
+encode \code{D} with SHA-256 DigestInfo and EMSA-PKCS1-v1\_5 padding, using
+the PKCS~\#1 v1.5 option in TWIC Part~2, Section~5.3. For supported P-384
+cards, the PD \textbf{SHALL} supply \code{D} as the prehashed ECDSA input
+using the PIV GENERAL AUTHENTICATE encoding (SP~800-73-5 Part~2,
+Appendix~A.4.2, and SP~800-78-5, Tables~9 and~10).
 GENERAL AUTHENTICATE tag \code{0x81} carries the resulting \code{0x100}-byte RSA
 block or \code{0x30}-byte EC digest, with key reference \code{0x9E}. The PD
 \textbf{SHALL} verify the signature against \code{D}. The ACU \textbf{SHALL}
 independently reconstruct \code{C} and \code{D} and verify the returned signature.
 The configured TWIC data model selects this construction for both the Legacy PIV
-application route and the NextGen TWIC application route.
+application route and the NEXGEN TWIC application route.
 
-\paragraph{Standards-review note: TWIC challenge interpretation}
-This proposal interprets the \code{0x7F}-byte pseudorandom value as the ACA
-challenge message and applies the selected signature algorithm's hashing and
-encoding before GENERAL AUTHENTICATE. TWIC Part~3, Section~4.4.4, item~12,
-specifies transmission of at least 127 bytes of unique challenge data; Part~2,
-Section~5.3, specifies the card command's padded hash input and algorithm
-references. Standards review must resolve the relationship between that literal
-transmission requirement and the proposed RSA/ECC prehash construction before
-accepting conformance to item~12.
+\paragraph{TWIC ACA conformance boundary}\label{sec:twic-aca-conformance}
+The TWIC Data Model uses the \code{0x7F}-byte pseudorandom message as the input
+to the signature hash. The Legacy PIV and native NEXGEN card applications
+receive their algorithm-specific GENERAL AUTHENTICATE inputs. In particular,
+the ECC input is \code{0x30} bytes. The PD \textbf{SHALL NOT} extend or pad
+that input to satisfy a challenge length at another layer.
+TWIC Part~3, Section~4.4.4, item~12, describes transmitting at least 127 bytes
+of unique challenge data. Part~2, Section~5.3, specifies the card command's
+encoded digest. Function Code~12 bit \code{0x10} advertises the proposed
+TWIC Auto construction. A successful proof under this profile does not
+establish compliance with item~12. A deployment requiring that compliance
+\textbf{SHALL NOT} rely on this Auto construction for its TWIC ACA decision
+until TSA confirms the interpretation.
 
 \subsection{PIV Auto Status Reply (osdp\_PIVSTATUS)}
 
 When a PIV Auto attempt completes, including a failure during preparation, the
 PD reports the result as a poll response using reply code \code{0x89} (tentative).
-The first \texttt{osdp\_POLL} response after completion \textbf{SHALL} contain
-\texttt{osdp\_PIVSTATUS}; subsequent fragments, when required, use the same reply
-and advance \emph{MpOffset} until the complete status payload is delivered.
+The PD \textbf{SHALL} begin and complete delivery using the poll and timeout rules
+of paragraph~\ref{sec:deferred-completion}. Subsequent fragments use the same
+reply and advance \emph{MpOffset} until delivery completes.
 There is no corresponding \texttt{osdp\_PIVSTATUS} request command.
 
 \input{tables/osdp-pivstatusr}
 
-Result and detail codes follow Table~\ref{tab:pivstatusr-results}. When \emph{Result} is \code{0x00}, \emph{Detail} is reserved and \textbf{SHALL} be \code{0x00}. When \emph{Result} is not \code{0x00}, the PD \textbf{SHALL} set \emph{Signed Response Length} to \code{0x0000} unless a credential response was received and is useful for ACU diagnostics.
+Result and detail codes follow Table~\ref{tab:pivstatusr-results}. On success
+(\emph{Result} \code{0x00}), \emph{Detail} is reserved and \textbf{SHALL} be
+\code{0x00}. On failure after challenge generation, the PD \textbf{MAY}
+include response data from the credential command whose result it reports.
+For any failure without response data, \emph{Signed Response Length}
+\textbf{SHALL} be \code{0x0000}.
+
+For Data Model \code{0x01}, the PD \textbf{SHALL} include the four-octet
+\emph{Elapsed Time} and four-octet \emph{Card Transmit Bit Rate} fields, in that
+order, immediately after Signed Response. On success it
+\textbf{SHALL} report the elapsed time at the card interface, from the start of
+transmission of the first byte of the first challenge GENERAL AUTHENTICATE APDU
+through the end of reception of the last byte of the final response APDU. The
+interval includes card waiting time extensions, command and response chaining,
+and any GET RESPONSE exchanges. None restarts the timer or extends the Auto
+work timeout. The PD \textbf{SHALL} round up to whole microseconds and use at
+least one for a valid sample. The bit rate is the nominal card-interface rate
+used by the PD to transmit the first byte of that challenge APDU, rounded to
+the nearest whole bit per second (half rounds up). If the proof would otherwise
+succeed and the PD cannot report valid, representable values, it \textbf{SHALL} report
+internal failure (Result \code{0x08}) with no Signed Response. On every failure,
+both fields \textbf{SHALL} be zero. Data Model \code{0x02} omits both fields.
+The measurement reports elapsed time observed by the PD. Fast relays and
+speculative responses can still fit within normal card timing variation.
 
 The PD \textbf{SHALL} append SW1 followed by SW2 when a credential command
 returned the failure being reported. For a verified protected reply, the PD
@@ -1104,10 +1444,12 @@ uses the protected status. The PD \textbf{SHALL} omit this field on success,
 local failure, timeout, credential removal without a failure reply, or failure
 to verify a protected reply. An earlier command's status \textbf{SHALL NOT}
 be used. These are the status-word rules of Subsection~\ref{sec:piverror}.
-The status word follows Signed Response in the reassembled payload and may
-cross a fragment boundary. After accounting for the fixed fields from Result
-through Signed Response Length in Table~\ref{tab:pivstatusr} (\code{0x37} bytes) and
-\emph{Signed Response Length}, the ACU \textbf{SHALL} accept exactly zero or
+The status word follows Card Transmit Bit Rate for PIV or Signed Response for TWIC in the
+reassembled payload and may cross a fragment boundary. After accounting for the fixed fields
+from Result through Signed Response Length in Table~\ref{tab:pivstatusr} (\code{0x3C}
+octets) and \emph{Signed Response Length}, the ACU \textbf{SHALL} consume eight
+octets for PIV and check that each field is nonzero if and only if Result is
+\code{0x00}. It \textbf{SHALL} accept exactly zero or
 two remaining bytes; any other length is malformed. Result \code{0x06} uses
 Detail \code{0x00}; the complete status word carries the credential's error.
 The PD returns one terminal PIVSTATUS, with no follow-up PIVERROR for that attempt.
@@ -1115,25 +1457,58 @@ The PD returns one terminal PIVSTATUS, with no follow-up PIVERROR for that attem
 \input{tables/osdp-pivstatusr-results}
 
 For failure before challenge generation, the PD \textbf{SHALL} report the
-reserved series and sequence counters and configured key reference. It reports the
-discovered algorithm identifier, or \code{0x00} if none could be determined.
+reserved series and sequence counters and the Data Model. It \textbf{SHALL}
+report the selected entry's key reference, or \code{0x00} if no entry was selected.
+It reports the discovered algorithm identifier, or \code{0x00} if none could be
+determined.
 It \textbf{SHALL} set unavailable FASC-N and UUID fields to zero and
 \emph{Signed Response Length} to zero. These identity fields describe data
-actually obtained from the credential. The PD \textbf{SHALL} set \emph{Detail}
+obtained from the credential. The PD \textbf{SHALL} set \emph{Detail}
 to zero unless the result defines a detail value.
 
-The reply reports the exact reserved counters, credential identity, and returned signed
-response. The ACU \textbf{SHALL} check the key reference against its configured authentication
+The PD \textbf{SHALL} report the configured entry's Data Model on every result.
+For Legacy TWIC, the PD reports Data Model \code{0x02} even when its PIV
+application provides the card proof. If preparation
+fails before selection, report the common Data Model of the installed Auto
+configuration. The ACU \textbf{SHALL} reject unsupported or unexpected Data
+Models before using a result and select the challenge template and acceptance
+policy from the reported Data Model. It \textbf{SHALL NOT} infer Data Model from
+the card AID, algorithm, or UUID field.
+
+PIVSTATUS \textbf{SHALL} identify the presentation that initiated the attempt, including
+when it reports that the card was removed. If the presentation ends before
+delivery begins, the PD \textbf{SHALL} report removal instead of a pending proof.
+If delivery has begun, the PD \textbf{SHALL} use the multipart early termination
+indication. The ACU \textbf{SHALL} discard the incomplete proof. On success, the ACU \textbf{SHALL}
+check the key reference against its configured authentication
 purpose, independently discover the algorithm from the role certificate, and reject a
-mismatching reported algorithm. It verifies counter uniqueness, identity binding, the proof,
-and certificate path under its trust policy. For PIV entries, success
-\textbf{SHALL} include a nonzero UUID. For TWIC ACA, the UUID field
-\textbf{SHALL} be zero and verification follows Subsection~\ref{sec:pivauto-twic}. The PD
+mismatching reported algorithm. It verifies counter uniqueness, the proof, and
+the certificate path under its trust policy. For PIV entries, success
+\textbf{SHALL} include a nonzero Card UUID. During the same presentation the
+ACU \textbf{SHALL} compare the reported identity with the CHUID read from the
+credential and bind it to the validated role certificate. The reported UUID
+\textbf{SHALL} match the Card UUID URI in the certificate subjectAltName
+(SP~800-73-5 Part~1, Section~3.4.1). If the certificate includes multiple
+UUIDs, the ACU \textbf{SHALL} use issuer-authenticated evidence binding the
+Card UUID to that credential and key to distinguish it from a Cardholder UUID.
+When a certified \texttt{pivFASC-N} is present it \textbf{SHALL} match the
+reported FASC-N. A FASC-N without issuer-authenticated binding to the credential
+and key, including a PIV-I placeholder, \textbf{SHALL NOT} identify the card for
+access decisions.
+
+A deployment that permits legacy PIV credentials with no Card UUID URI in the
+role certificate \textbf{MAY} instead use a matching, unique certified
+\texttt{pivFASC-N}. In that case the ACU \textbf{SHALL NOT} use the reported UUID
+as a verified identifier without separate issuer-authenticated binding. Any
+mismatch or absence of a usable credential identifier fails Auto authentication.
+For TWIC ACA, the UUID field \textbf{SHALL} be zero and identity verification
+follows Subsection~\ref{sec:pivauto-twic} using the certified \texttt{twicFASC-N}.
+The PD
 \textbf{SHALL} preserve returned proof bytes, excluding transport status words.
-PIVSTATUS's wire layout is unchanged by key discovery and Resume.
+The negotiated reply layout applies to all attempts, including Resume.
 
 If the complete signed response does not fit in one OSDP response, the PD
-\textbf{SHALL} fragment \code{osdp_PIVSTATUS} using the OSDP~3.0
+\textbf{SHALL} fragment \code{osdp_PIVSTATUS} using the Enhanced PIV
 multi-part convention. \emph{MpSizeTotal} is the total status payload size,
 \emph{MpOffset} is the zero-based offset of the fragment, and
 \emph{MpFragmentSize} is the number of payload bytes carried in that fragment.
@@ -1161,12 +1536,19 @@ identified by \emph{Trust Anchor ID}. Set \emph{Operation} to \code{0x01} with \
 Length}~\code{0x0000} and \emph{MpSizeTotal}~\code{0x000C} to delete the anchor. For a
 delete operation, the supplied IIN \textbf{SHALL} match the IIN of the stored anchor selected
 by \emph{Trust Anchor ID}; a mismatch \textbf{SHALL} be rejected with
-\texttt{osdp\_PIVERROR} \code{0x0005} (invalid parameter). Inventory is
-requested with \texttt{osdp\_PIVVCITASTATUS}, not with \texttt{osdp\_PIVVCILOADTA}. The
+\texttt{osdp\_PIVERROR} \code{0x0005} (invalid parameter). The ACU may request inventory independently using
+\texttt{osdp\_PIVVCITASTATUS}. The
 \emph{Issuer Identifier Number (IIN)} is an OSDP-defined anchor selector: it \textbf{SHALL} be
 the leftmost eight bytes of the subjectKeyIdentifier from the content-signing X.509 certificate
 associated with this anchor. For load/replace, this value \textbf{SHALL} match the IIN field
 (tag \code{0x42}) in the VCI trust anchor record.
+
+At most one installed Trust Anchor ID \textbf{SHALL} have a given IIN. The PD
+\textbf{SHALL} reject a load or replacement with an IIN assigned to another
+installed ID using PIVERROR \code{0x0005}, even if the public keys match. An
+update using the existing ID may retain or change its IIN subject to this check.
+The PD \textbf{SHALL} validate the new record, IIN uniqueness, and storage
+capacity before altering the installed record or the active credential session.
 
 The \emph{Anchor Length} declares the exact size of the variable-length VCI trust anchor record.
 For every operation, \emph{MpSizeTotal} \textbf{SHALL} equal \code{0x000C} plus \emph{Anchor
@@ -1188,12 +1570,25 @@ PD storage accounting for VCI trust anchors is variable-length. A PD \textbf{SHA
   0x7F50 & Variable & VCI Trust Anchor Record & OSDP-defined record used to verify a secure messaging CVC or an Intermediate CVC. \\\hline
   0x80 & 0x01 & Record Profile Identifier & \code{0x01}. \\\hline
   0x42 & 0x08 & Issuer Identifier Number & Anchor selector. This value \textbf{SHALL} match the IIN in the \code{osdp_PIVVCILOADTA} metadata. \\\hline
-  0x7F49 & 0x01--\allowbreak 0x0226 & SubjectPublicKeyInfo & DER-encoded X.509 SubjectPublicKeyInfo for the public key trusted by the ACU. Supported public-key algorithms are RSA public keys up to 4096 bits and EC public keys for P-256 or P-384. \\\hline
+  0x7F49 & 0x01--\allowbreak 0x0226 & SubjectPublicKeyInfo & DER-encoded X.509 SubjectPublicKeyInfo for the public key trusted by the ACU. Supported keys are RSA-2048, RSA-3072, RSA-4096, P-256, and P-384. \\\hline
 \end{SimpleTable}
 
 The VCI trust anchor record supplies a public key for credential CVC verification. The ACU is responsible for selecting, loading, unloading, and validating the VCI anchors it permits a PD to use before the PD relies on them. The PD uses the record only as a local public-key verifier selected by IIN. The maximum record size is derived from the largest supported key case: a 550-byte RSA-4096 SubjectPublicKeyInfo plus the fixed fields above and BER-TLV length overhead. The resulting worst case is 573 bytes; this specification rounds the maximum accepted record size to 576 bytes.
 
 \paragraph{Use during credential SM establishment}
+The PD \textbf{SHALL} validate the CVC profile, field order, lengths, role,
+public-key encoding, and signature parameters according to SP~800-73-5 Part~2,
+Section~4.1.5, Tables~19 and~20. The secure messaging CVC uses an ECDSA
+issuer key of the same curve as its subject key, with SHA-256 for P-256 or
+SHA-384 for P-384. An Intermediate CVC uses RSA with SHA-256 and PKCS~\#1
+v1.5. These signature requirements follow SP~800-78-5, Section~3.2.
+The PD \textbf{SHALL} reject duplicate or unexpected CVC fields and invalid
+public-key points. For an Intermediate CVC it \textbf{SHALL} also check the
+Subject Identifier against the leftmost eight bytes of the SHA-1 hash of the
+complete tag \code{0x86} public-key object, including the tag and length, as
+specified by SP~800-73-5 Part~2, Table~20. This hash supplies the identifier.
+The PD still verifies the RSA/SHA-256 signature over the Intermediate CVC.
+
 When the PD receives the secure messaging CVC from the credential, it \textbf{SHALL} first extract the Issuer Identification Number from tag \code{0x42}. If a loaded VCI trust anchor has a matching IIN, the PD \textbf{SHALL} use that anchor's SubjectPublicKeyInfo to verify the secure messaging CVC signature. If verification succeeds, the PD may continue credential SM establishment using the public key in the secure messaging CVC.
 
 If no loaded VCI trust anchor matches the secure messaging CVC IIN, the PD \textbf{SHALL} retrieve the Secure Messaging Certificate Signer data object (object identifier \code{0x5FC122}, container identifier \code{0x1017}) from the credential and inspect it for one Intermediate CVC (tag \code{0x7F21}). If the object is absent or no Intermediate CVC is present, validation fails. If an Intermediate CVC is present, the PD \textbf{SHALL} verify all of the following before continuing:
@@ -1237,7 +1632,24 @@ After receiving \texttt{osdp\_CARDSTATUSR} with credential SM established, the A
 
 In the \texttt{card\_16} intermediate example, the secure messaging CVC IIN is \texttt{6F8FF48F42B3E22E}; the Intermediate CVC Subject Identifier (tag \code{0x5F20}) is also \texttt{6F8FF48F42B3E22E}; and the Intermediate CVC IIN (tag \code{0x42}) is \texttt{4CC9C7B3A4F1C83E}, matching the loaded RSA trust anchor.
 
-PDs \textbf{SHALL} reassemble the complete operation data before processing it. For a load or replacement, the PD \textbf{SHALL} verify that the reassembled \emph{Anchor Data} portion is exactly \emph{Anchor Length} bytes and is a single \code{0x7F50} record before committing it to storage. A successful operation returns \texttt{osdp\_ACK}. Failures return:
+The command uses deferred completion (paragraph~\ref{sec:deferred-completion}).
+The PD \textbf{SHALL} reassemble the complete operation data before processing it.
+Before committing a load or replacement, it \textbf{SHALL} verify that Anchor Data
+is a single \code{0x7F50} record of the stated Anchor Length.
+A PD supporting this command \textbf{SHALL} support inventory replies. It \textbf{SHALL}
+verify before commit that the updated inventory can be reported within the
+applicable reply limits. An identical replacement \textbf{SHALL} succeed without
+changing the store or the active credential session. After commit,
+the PD \textbf{SHALL} take one inventory snapshot and report it using
+\texttt{osdp\_PIVVCITASTATUSR} as the terminal success reply. The operation
+\textbf{SHALL} preserve the previous store if cancelled before commit. An ABORT or
+loss of Secure Channel after commit ends delivery without undoing the
+store update. After an uncertain outcome, the ACU \textbf{SHALL} check the
+inventory. An inventory entry does not prove the stored public key.
+If a load or replacement remains uncertain, the ACU \textbf{SHALL} repeat the
+identical complete update and await its terminal result before using the
+anchor. If the desired outcome was deletion and the ID is absent, the ACU
+may consider the deletion complete. Failures return:
 \begin{itemize}
   \item \texttt{osdp\_NAK} function-not-supported when the PD does not support trust-anchor caching.
   \item \texttt{osdp\_PIVERROR} \code{0x0005} (invalid parameter) for malformed metadata (unknown operation, reserved bits, invalid lengths, \texttt{MpSizeTotal} not equal to \code{0x000C} plus \emph{Anchor Length}, or a reassembled Anchor Data length not equal to \emph{Anchor Length}).
@@ -1264,7 +1676,26 @@ The \texttt{osdp\_PIVVCITASTATUS} command (command code \code{0xA6}, tentative) 
 
 \input{tables/osdp-vcitastatus}
 
-The PD first reports the total number of anchors and the remaining free bytes. \emph{Available Bytes} is the amount of trust-anchor storage that remains for additional variable-length VCI trust anchor record data after accounting for currently stored anchors by their actual \emph{Anchor Length} values. Each record thereafter lists a trust anchor by management ID, anchor selector IIN, anchor length, and reserved attributes (transmitted as zero). The IIN in this inventory is the IIN from the stored VCI trust anchor record and is not necessarily the secure messaging CVC IIN reported in \texttt{osdp\_CARDSTATUSR}. Error responses follow the standard pattern: \texttt{osdp\_NAK} function-not-supported when the command is not implemented, and \texttt{osdp\_PIVERROR} \code{0x0007} (invalid multi-part transfer) for multi-part errors.
+The PD acknowledges acceptance and delivers the inventory by poll as in
+paragraph~\ref{sec:deferred-completion}. The same reply completes a successful
+\texttt{osdp\_PIVVCILOADTA} operation. The ACU \textbf{SHALL} interpret the reply
+in the context of the command pending at that address.
+The PD \textbf{SHALL} use one snapshot
+of the store for the whole reply, listing records in ascending management ID
+order. The first fragment starts at offset zero, and \emph{MpSizeTotal} is
+three bytes plus twelve bytes per anchor. An empty store still returns the
+three-byte inventory header. An accepted ABORT or Secure Channel loss
+discards the snapshot and the ACU discards its partial inventory.
+
+\emph{Available Bytes} is the amount of storage remaining for variable-length
+record data after accounting for stored anchors by their actual
+\emph{Anchor Length} values. The PD \textbf{SHALL} encode \code{0xFFFF} when
+the free space is \code{0xFFFF} bytes or greater. Each record lists the
+management ID, anchor selector IIN, anchor length, and reserved attributes
+(transmitted as zero). This IIN is from the stored anchor record and can
+differ from the secure messaging CVC IIN in \texttt{osdp\_CARDSTATUSR}.
+An unsupported command returns \texttt{osdp\_NAK} \code{0x03}. A multipart
+failure after acceptance returns \texttt{osdp\_PIVERROR} \code{0x0007} on a poll.
 
 \begin{SimpleTable}{Trust Anchor Record Structure}{4}
   {|L{0.18\SimpleUsableWidth}|L{0.14\SimpleUsableWidth}|L{0.48\SimpleUsableWidth}|K{0.20\SimpleUsableWidth}|}

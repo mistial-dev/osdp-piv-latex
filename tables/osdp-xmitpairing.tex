@@ -1,4 +1,5 @@
 \begin{PacketTable}{PIV VCI Pairing Code Transmit (osdp\_PIVXMITPAIRING)}
   \PacketRow{0x01}{CMND}{Command identifier.}{0xAD (tentative)}
+  \PacketRow{0x04}{Presentation Identifier}{Identifier of the intended card presentation, least-significant octet first. See paragraph~\ref{sec:piv-presentation}.}{0x00000001\allowbreak-0xFFFFFFFF}
   \PacketRow{0x08}{Pairing Code}{Eight ASCII digits (\code{'0'}-\code{'9'}) used by the PD during VCI establishment for the currently selected PIV application.}{0x30-0x39}
 \end{PacketTable}

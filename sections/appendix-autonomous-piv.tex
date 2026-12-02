@@ -5,8 +5,9 @@ certificate discovery, explicit resumption of PIV Auto, and TWIC authentication.
 The normative rules are in Subsections~\ref{sec:pivauto-key-discovery},
 \ref{sec:pivauto-twic}, and~\ref{sec:pivauto-resume}.
 
-The APDU fixtures and generated signing examples use a prototype KDK input
-consisting of the 48-byte prototype session-key set.
+The examples assume that the ACU has enabled Enhanced PIV on the PD.
+The generated signing examples use a fixed public test key. The APDU captures
+illustrate credential behavior independently of the Enhanced PIV challenge construction.
 
 \subsection{Vector Sources}
 \begin{SimpleTable}{PIV Auto Vector Sources}{3}
@@ -14,7 +15,7 @@ consisting of the 48-byte prototype session-key set.
   {\TableHeaderCell{Source} & \TableHeaderCell{Use} & \TableHeaderCell{Notes}}
   NIST SD 33 / IR 8347 & Live-card APDU fixtures & Cards 2, 3, 4, 5, and 16 provide VCI contactless enrolment, OPACITY, and key-challenge transcripts. \\\hline
   NIST SM/VCI captures & CVC and trust anchors & Provides validator-ready \ApduTemplate{7F21}, \ApduTemplate{5FC122}, and \ApduTemplate{7F50} objects. \\\hline
-  GSA FICAM card-builder & Local keys and certificates & Used only as reusable local test material for source-backed simulation. \\\hline
+  GSA FICAM card-builder & Test keys and certificates & The simulator uses the RSA-2048 and P-256 keys in the worked signing examples. \\\hline
   Generated YubiKey PIV & Missing algorithm profiles & Reusable RSA-1024, RSA-3072, and P-384 test keys are committed as public fixtures and loaded through \code{ykman piv}; RSA-1024 is informative legacy test material only. \\\hline
 \end{SimpleTable}
 
@@ -30,21 +31,21 @@ and key \code{0x9E}. Changing only the last byte to \code{0x9A} selects PIV
 Authentication without fixing the card's key type.
 
 The logical configuration begins with three header bytes, two four-byte counters,
-and 32 entropy bytes. The shortest Auto-enabled configuration is therefore
-\code{0x31} bytes (49 decimal), including its one six-byte Configuration Entry.
+and a 32-octet Challenge Derivation Key. The shortest Auto configuration is
+\code{0x31} octets, including one six-octet Configuration Entry.
 Configuration Count counts Configuration Entry TLVs only.
 
 \begin{SimpleTable}{Illustrative PIV Auto Configuration and Resume Bytes}{3}
   {|L{0.25\SimpleUsableWidth}|L{0.27\SimpleUsableWidth}|K{0.48\SimpleUsableWidth}|}
   {\TableHeaderCell{Message} & \TableHeaderCell{Field} & \TableHeaderCell{Bytes}}
   Card Authentication & Flags, Count, Global Mask, Series, Sequence & \HexBytes{010103070000002A000000} \\\hline
-  Card Authentication & Supplemental Entropy & \HexBytes{0000000000000000000000000000000000000000000000000000000000000000} \\\hline
+  Card Authentication & Challenge Derivation Key & \HexBytes{000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F} \\\hline
   Card Authentication & Configuration Entry & \HexBytes{01040103009E} \\\hline
   Contactless PIV Authentication & Flags, Count, Global Mask, Series, Sequence & \HexBytes{030102070000002A000000} \\\hline
-  Contactless PIV Authentication & Supplemental Entropy & \HexBytes{0000000000000000000000000000000000000000000000000000000000000000} \\\hline
+  Contactless PIV Authentication & Challenge Derivation Key & \HexBytes{404142434445464748494A4B4C4D4E4F505152535455565758595A5B5C5D5E5F} \\\hline
   Contactless PIV Authentication & Configuration Entry & \HexBytes{01040102009A} \\\hline
   Resume after pairing and PIN & Flags, Count, Global Mask, Series, Sequence & \HexBytes{030102070000002B000000} \\\hline
-  Resume after pairing and PIN & Supplemental Entropy & \HexBytes{0000000000000000000000000000000000000000000000000000000000000000} \\\hline
+  Resume after pairing and PIN & Challenge Derivation Key & \HexBytes{202122232425262728292A2B2C2D2E2F303132333435363738393A3B3C3D3E3F} \\\hline
   Resume after pairing and PIN & Unchanged Configuration Entry & \HexBytes{01040102009A} \\\hline
   Resume after pairing and PIN & Final Resume TLV & \HexBytes{0208070000002A000000} \\\hline
 \end{SimpleTable}
@@ -54,19 +55,20 @@ are \code{0x31} bytes; the resume payload is \code{0x3B} bytes. For a single
 fragment, prefix the initial payload with \HexBytes{AE310000003100}, or the
 resume payload with \HexBytes{AE3B0000003B00}. These prefixes contain CMND,
 MpSizeTotal, MpOffset, and MpFragmentSize. These are logical payloads before
-OSDP framing and Secure Channel~3.0 protection. Deployment entropy follows the
-requirements in Subsection~\ref{sec:pivauto-counters}.
+OSDP framing and Secure Channel protection. The example keys are public test values.
 
 \begin{SimpleTable}{Illustrative Authentication Certificate Reads}{3}
   {|L{0.18\SimpleUsableWidth}|K{0.44\SimpleUsableWidth}|L{0.38\SimpleUsableWidth}|}
   {\TableHeaderCell{Configured Key} & \TableHeaderCell{Logical Card APDU} & \TableHeaderCell{Certificate Object}}
-  PIV \code{0x9A} & \HexBytes{00CB3FFF055C035FC105FF} & \code{0x5FC105}; contactless requires VCI. \\\hline
-  PIV \code{0x9E} & \HexBytes{00CB3FFF055C035FC101FF} & \code{0x5FC101}; no PIV PIN required. \\\hline
-  NextGen TWIC \code{0x9E} & \HexBytes{00CB3FFF055C035FC101FF} & \code{0x5FC101} in the selected TWIC application. \\\hline
+  PIV \code{0x9A} & \HexBytes{00CB3FFF055C035FC10500} & \code{0x5FC105}; contactless requires VCI. \\\hline
+  PIV \code{0x9E} & \HexBytes{00CB3FFF055C035FC10100} & \code{0x5FC101}; no PIV PIN required. \\\hline
+  NEXGEN TWIC \code{0x9E} & \HexBytes{00CB3FFF055C035FC10100} & \code{0x5FC101} in the selected TWIC application. \\\hline
 \end{SimpleTable}
 
-These are logical APDUs; an established credential SM session protects applicable
-PIV commands. The PD reassembles the returned certificate object, extracts tag
+These are logical APDUs. The native TWIC read follows the
+\hyperref[sec:card-response-length]{card response-length rules}.
+An established credential SM session protects applicable PIV commands.
+The PD reassembles the returned certificate object, extracts tag
 \code{0x70}, and interprets its one-byte CertInfo in tag \code{0x71}:
 \code{0x00} identifies uncompressed DER and \code{0x01} identifies GZIP-compressed
 DER. It decompresses when indicated before parsing SubjectPublicKeyInfo.
@@ -79,7 +81,7 @@ Identifier \code{0x00}; that failure value never selects a default card algorith
   {|L{0.27\SimpleUsableWidth}|L{0.23\SimpleUsableWidth}|K{0.18\SimpleUsableWidth}|L{0.32\SimpleUsableWidth}|}
   {\TableHeaderCell{Subject Public Key} & \TableHeaderCell{Configured Key} & \TableHeaderCell{Discovered Algorithm} & \TableHeaderCell{Challenge Profile}}
   RSA-2048 & \code{0x9A} or \code{0x9E} & \code{0x07} & \code{0x20}-byte digest; SHA-256 DigestInfo. \\\hline
-  RSA-3072 & \code{0x9A} or \code{0x9E} & \code{0x05} & \code{0x30}-byte digest; SHA-384 DigestInfo. \\\hline
+  RSA-3072 & \code{0x9A} or \code{0x9E} & \code{0x05} & \code{0x20}-byte digest; SHA-256 DigestInfo. \\\hline
   Named curve P-256 & \code{0x9A} or \code{0x9E} & \code{0x11} & \code{0x20}-byte prehashed ECDSA input. \\\hline
   Named curve P-384 & \code{0x9A} or \code{0x9E} & \code{0x14} & \code{0x30}-byte prehashed ECDSA input. \\\hline
 \end{SimpleTable}
@@ -98,17 +100,17 @@ In the contactless \code{0x9A} example above, attempt \code{0x00000007}/
 \code{0x0000002A} ends with Result \code{0x05}, Detail \code{0x01} because
 pairing is required. The ACU receives the complete result, then sends
 \texttt{osdp\_PIVXMITPAIRING}, for example
-\HexBytes{AD3132333435363738}, and waits for confirmed VCI establishment.
+\HexBytes{AD010000003132333435363738}, and waits for confirmed VCI establishment.
 It requests commanded PIN acquisition and verification with
-\HexBytes{AA010000000000}: Mode \code{0x01}, default finite timeouts,
+\HexBytes{AA01000000010000000000}: Mode \code{0x01}, default finite timeouts,
 Auto Execute clear, and Cache Validity zero. The ACU waits for the successful
 PIVSPER before sending the resume PIVMODE payload above.
 
 The final \HexBytes{0208070000002A000000} identifies the completed prerequisite
 failure, not the counters of the new attempt. The header retains Series
 \code{0x00000007} and supplies its exact next unused Sequence
-\code{0x0000002B}. Configuration Count remains one. The entropy may change;
-the flags, masks, ordered entries, AIDs, and key references remain unchanged.
+\code{0x0000002B}. Resume supplies a fresh Challenge Derivation Key. The flags,
+masks, count, ordered entries, AIDs, and key references remain unchanged.
 For this eligible resume, completed pairing and PIN verification remain bound
 to the same presentation, application, interface, and security contexts.
 
@@ -124,29 +126,35 @@ After confirming Function Code~12 flags \code{0x04}, \code{0x08}, and \code{0x10
 the ACU enables Auto flag \code{0x01} and supplies the TWIC Configuration Entry
 \HexBytes{010D020209A000000367200000019E}: Data Model \code{0x02}, contactless
 interface, the nine-byte TWIC AID prefix, and Card Authentication key \code{0x9E}.
-The configuration's Series, Sequence, and Supplemental Entropy fields supply the
+The configuration's Series, Sequence, and Challenge Derivation Key fields supply the
 attempt inputs. All its Configuration Entries select TWIC ACA.
-The PD issues \HexBytes{00A4040009A00000036720000001FF} and examines tag \code{0x4F}:
+The PD issues \HexBytes{00A4040009A0000003672000000100} and examines tag \code{0x4F}:
 \begin{itemize}
   \item \textbf{Legacy:} \HexBytes{A000000367200000010101}. Select the PIV
-    application with \HexBytes{00A404000BA000000308000010000100FF}, then retrieve
+    application with \HexBytes{00A404000BA00000030800001000010000}, then retrieve
     Card Authentication Certificate \code{0x5FC101} using the PIV application.
-  \item \textbf{NexGen V8 or V10:} \HexBytes{A000000367200000010103} or
+  \item \textbf{NEXGEN V8 or V10:} \HexBytes{A000000367200000010103} or
     \HexBytes{A000000367200000010104}, respectively. Remain in the TWIC
     application and read certificate \code{0x5FC101} with
-    \HexBytes{00CB3FFF055C035FC101FF}. Reassemble the returned data using GET
+    \HexBytes{00CB3FFF055C035FC10100}. Reassemble the returned data using GET
     RESPONSE when status \code{0x61XX} indicates more bytes.
 \end{itemize}
 These application routes follow TWIC Part~3, Appendix~D.3, and Part~2,
 Section~4.1 and Appendices~C and~J.
+With \code{61 00}, a standard short GET RESPONSE uses
+\HexBytes{00C0000000}. For a known affected native NEXGEN application, the
+PD may select \HexBytes{00C00000FF} under the
+\hyperref[sec:card-response-length]{card response-length rules}. The Legacy route uses the selected
+PIV application's response-length rules.
 
 The PD obtains the FASC-N from the certificate's \code{twicFASC-N} subjectAltName
-entry and uses sixteen zero bytes for UUID in the challenge template and status
-reply. It discovers RSA-2048 (\code{0x07}) or ECC P-384 (\code{0x14}) from the
+entry. The TWIC challenge context omits UUID. The status reply carries
+Data Model \code{0x02} and sixteen zero UUID bytes. The PD discovers
+RSA-2048 (\code{0x07}) or ECC P-384 (\code{0x14}) from the
 certificate's subject public key and uses key reference \code{0x9E}.
 For each TWIC attempt, the PD derives a \code{0x7F}-byte pseudorandom challenge
-from the PIV Auto KDK and the fixed-width attempt template, using KMAC256 with
-customization \code{OSDP-TWIC-AUTO-CHALLENGE-v1}. It hashes the complete challenge
+from the Challenge Derivation Key and the fixed-width attempt context, using the AES-CMAC
+derivation and TWIC label specified in Subsection~\ref{sec:pivauto-twic-challenge}. It hashes the complete challenge
 with SHA-256 for RSA-2048 or SHA-384 for ECC-384. For RSA, tag \code{0x81} carries
 the SHA-256 DigestInfo and EMSA-PKCS1-v1\_5 padding in a \code{0x100}-byte block.
 For ECC, tag \code{0x81} carries the \code{0x30}-byte SHA-384 digest. The card
@@ -154,7 +162,7 @@ performs the private-key operation and returns the signature in tag \code{0x82}.
 
 Following the proposed interpretation in Subsection~\ref{sec:pivauto-twic-challenge},
 the ACU reconstructs the same \code{0x7F}-byte challenge from the reported
-counters and identity, configured entropy, and session KDK. It computes the digest
+counters and identity and the corresponding Challenge Derivation Key. It computes the digest
 and verifies the returned signature with the freshly retrieved Card Authentication
 Certificate's public key. It validates the certificate and card status as specified
 in TWIC Part~3, Section~4.4.4, and 33~CFR~101.520(a)--(b). For Mode~4, it continues
@@ -171,33 +179,34 @@ with the commanded fingerprint workflow described in Subsection~\ref{sec:twic-mo
   ECC P-384 & \ApduHeader{14} & \ApduHeader{9A}, \ApduHeader{9E} & Yes & Committed YubiKey material. NIST card 5 also provides \ApduHeader{9C}/\ApduHeader{9D} APDU examples. \\\hline
 \end{SimpleTable}
 
-\subsection{Fixed-Width KMAC Challenge Template}
-\begin{SimpleTable}{PIV Auto KMAC Challenge Template}{4}
+\paragraph{Elapsed time in the PIV Auto reply}
+In the simulated PIV reply, the first challenge byte begins transmission at
+time zero and the last response byte is received at 180\,400~microseconds.
+An illustrative card wait accounts for 20\,000~microseconds of that interval.
+Elapsed Time follows the complete signature template and is encoded as
+\HexBytes{B0C00200}. At a nominal PD-to-card rate of 105\,937.5 bits per second,
+Card Transmit Bit Rate is encoded as \HexBytes{D29D0100}. These values
+illustrate the wire encoding.
+
+\subsection{Fixed-Width Challenge Context}
+\begin{SimpleTable}{PIV Auto Challenge Context}{4}
   {|L{0.23\SimpleUsableWidth}|L{0.10\SimpleUsableWidth}|L{0.21\SimpleUsableWidth}|L{0.46\SimpleUsableWidth}|}
   {\TableHeaderCell{Field} & \TableHeaderCell{Size} & \TableHeaderCell{Encoding} & \TableHeaderCell{Notes}}
-  Template label & 0x0E & ASCII plus version byte & \code{OSDP-PIV-AUTO} followed by \ApduChallenge{01}. \\\hline
+  Template label & 0x0E & ASCII plus version byte & \code{OSDP-PIV-AUTO} followed by \ApduChallenge{02}. \\\hline
   Series Counter & 0x04 & LSB first & ACU-provided series, for example \ApduChallenge{07000000}. \\\hline
   Sequence Counter & 0x04 & LSB first & PD-allocated attempt counter within that series, for example \ApduChallenge{2A000000}; see Subsection~\ref{sec:pivauto-counters}. \\\hline
-  FASC-N & 0x19 & Raw bytes & PIV: CHUID FASC-N. TWIC ACA: certificate FASC-N. \\\hline
-  UUID & 0x10 & Raw bytes & PIV: credential UUID. TWIC ACA: sixteen zero bytes; see Subsection~\ref{sec:pivauto-twic}. \\\hline
+  FASC-N & 0x19 & Raw bytes & FASC-N from the PIV CHUID. \\\hline
+  UUID & 0x10 & Raw bytes & PIV credential UUID. \\\hline
   PIV Key Reference & 0x01 & Raw byte & Challenged key reference, normally \ApduHeader{9A} or \ApduHeader{9E}. \\\hline
   PIV Algorithm & 0x01 & Raw byte & Discovered supported identifier: \ApduHeader{05}, \ApduHeader{07}, \ApduHeader{11}, or \ApduHeader{14}; \ApduHeader{06} remains informative legacy test material only. \\\hline
-  Supplemental Entropy & 0x20 & Raw bytes & Fixed-width ACU entropy field; all zeroes are permitted but not recommended. \\\hline
 \end{SimpleTable}
 
-The fixed-width encoding and profile mapping are normative in
-Tables~\ref{tab:pivauto-challenge} and~\ref{tab:pivauto-profiles}; this appendix
-illustrates them. The prototype vectors derive a 32-byte KDK using KMAC256
-with key \code{S-ENC || S-MAC1 || S-MAC2}, empty input data, and customization
-string \code{OSDP-PIV-AUTO-KDK-v1}. This key input contains 48 bytes.
-The challenge stage uses KMAC256 with the PIV Auto KDK as key, the fixed-width
-template as input, output length \code{L}, and customization string
-\code{OSDP-PIV-AUTO-CHALLENGE-v1}.
-For PIV entries, \code{L} is 32 bytes for SHA-256 profiles and 48 bytes for
-SHA-384 profiles. TWIC entries use the \code{0x7F}-byte challenge derivation and
-SHA-256 or SHA-384 hashing in Subsection~\ref{sec:pivauto-twic-challenge}.
-The supplemental entropy field is always present and fixed at 32 bytes; all
-zeroes are valid for test vectors but not recommended for deployments.
+The PIV and TWIC context encodings are defined separately in
+Tables~\ref{tab:pivauto-challenge} and~\ref{tab:twic-auto-challenge}. The
+endpoints use the Challenge Derivation Key with AES-CMAC counter mode
+(Subsection~\ref{sec:pivauto-challenge-derivation}).
+They hash the resulting 32-byte PIV message or 127-byte TWIC message with
+SHA-256 for RSA and P-256, or SHA-384 for P-384, before constructing the card command.
 
 \subsection{Dynamic Authentication Templates}
 \subsubsection{RSA Key Challenge Input}
@@ -208,7 +217,7 @@ zeroes are valid for test vectors but not recommended for deployments.
   \ApduResponse{82} & \ApduResponse{00} & Response request & Empty value requesting the card response in tag \ApduResponse{82}. \\\hline
   \ApduTemplate{81} & Modulus length & Challenge block & EMSA-PKCS1-v1\_5 encoded digest block with the same length as the RSA modulus. \\\hline
   \ApduChallenge{0001FF...FF00} & Variable & Padding prefix & EMSA-PKCS1-v1\_5 block prefix before the digest information. \\\hline
-  \ApduChallenge{30...} & Variable & DigestInfo & ASN.1 DigestInfo for SHA-256 or SHA-384 followed by the KMAC-derived digest; SHA-256 uses prefix \ApduChallenge{3031300D060960864801650304020105000420} and SHA-384 uses prefix \ApduChallenge{3041300D060960864801650304020205000430}. \\\hline
+  \ApduChallenge{30...} & 0x33 bytes & DigestInfo & SHA-256 uses prefix \ApduChallenge{3031300D060960864801650304020105000420} followed by the 0x20-byte digest. \\\hline
 \end{SimpleTable}
 
 \begin{SimpleTable}{RSA Dynamic Authentication Examples}{6}
@@ -225,8 +234,8 @@ zeroes are valid for test vectors but not recommended for deployments.
   {\TableHeaderCell{Tag / Bytes} & \TableHeaderCell{Length} & \TableHeaderCell{Name} & \TableHeaderCell{Value}}
   \ApduTemplate{7C} & Variable & Dynamic Authentication Template & Outer template for the PIV GENERAL AUTHENTICATE command data. \\\hline
   \ApduResponse{82} & \ApduResponse{00} & Response request & Empty value requesting the card response in tag \ApduResponse{82}. \\\hline
-  \ApduTemplate{81} & Digest length & Challenge digest & KMAC-derived digest supplied directly to the ECC signing operation. \\\hline
-  Digest bytes & 0x20 or 0x30 bytes & Digest value & SHA-256-width digest for P-256; SHA-384-width digest for P-384. \\\hline
+  \ApduTemplate{81} & Digest length & Challenge digest & message digest supplied directly to the ECC signing operation. \\\hline
+  Digest bytes & 0x20 or 0x30 bytes & Digest value & SHA-256 digest for P-256; SHA-384 digest for P-384. \\\hline
 \end{SimpleTable}
 
 \begin{SimpleTable}{ECC Dynamic Authentication Examples}{6}
@@ -243,8 +252,8 @@ zeroes are valid for test vectors but not recommended for deployments.
 \begin{SimpleTable}{PIV Auto APDU Reference: Card Preparation}{4}
   {|L{0.20\SimpleUsableWidth}|K{0.34\SimpleUsableWidth}|K{0.18\SimpleUsableWidth}|L{0.28\SimpleUsableWidth}|}
   {\TableHeaderCell{Operation} & \TableHeaderCell{Command APDU} & \TableHeaderCell{Success Response} & \TableHeaderCell{Purpose}}
-  Select PIV Application & \ApduHeader{00A40400}\ApduLength{0B}\ApduTemplate{A000000308000010000100}\ApduLength{FF} & \ApduStatus{9000} & Selects the PIV application before reading objects or authenticating. \\\hline
-  Get Discovery Object & \ApduHeader{00CB3FFF}\ApduLength{03}\ApduTemplate{5C017E}\ApduLength{FF} & \ApduTemplate{7E...}\ApduStatus{9000} & Reads the Discovery Object so the PD can determine application and PIN/VCI policy. \\\hline
+  Select PIV Application & \ApduHeader{00A40400}\ApduLength{0B}\ApduTemplate{A000000308000010000100}\ApduLength{00} & \ApduTemplate{61...}\ApduStatus{9000} & Selects PIV and returns the application property template with the full AID. \\\hline
+  Get Discovery Object & \ApduHeader{00CB3FFF}\ApduLength{03}\ApduTemplate{5C017E}\ApduLength{00} & \ApduTemplate{7E...}\ApduStatus{9000} & Reads the Discovery Object so the PD can determine application and PIN/VCI policy. \\\hline
   Verify PIN (optional) & \ApduHeader{00200080}\ApduLength{08}\ApduChallenge{313233343536FFFF} & \ApduStatus{9000} & Verifies example PIN \code{123456} padded with \ApduChallenge{FF}; failure responses include \ApduStatus{63CX} and \ApduStatus{6983}. \\\hline
 \end{SimpleTable}
 
@@ -257,23 +266,23 @@ zeroes are valid for test vectors but not recommended for deployments.
   P2 & Key Reference & Configuration Entry & \ApduHeader{9A} or \ApduHeader{9E} for PIV; \ApduHeader{9E} for TWIC Auto. \\\hline
   Lc & Short or extended & Command length & Short APDUs use one length byte; extended APDUs use \ApduLength{00} followed by two length bytes. \\\hline
   Command data & \ApduTemplate{7C...}\ApduResponse{8200}\ApduTemplate{81...}\ApduChallenge{...} & Dynamic Authentication Template & Tag \ApduResponse{82} is empty to request a response; tag \ApduTemplate{81} carries the exact challenge input. \\\hline
-  Le & \ApduLength{FF} or \ApduLength{FFFF} & Response request & Explicit short or extended response limit; see paragraph~\ref{sec:card-response-length}. \\\hline
+  Le & Absent, \ApduLength{00}, or \ApduLength{0000} & Response request & No Le on intermediate command fragments. Zero encodes the maximum when Le is present; see the \hyperref[sec:card-response-length]{card response-length rules}. \\\hline
 \end{SimpleTable}
 
 \begin{SimpleTable}{PIV Auto APDU Reference: GENERAL AUTHENTICATE Response}{4}
   {|L{0.20\SimpleUsableWidth}|K{0.30\SimpleUsableWidth}|L{0.22\SimpleUsableWidth}|L{0.28\SimpleUsableWidth}|}
   {\TableHeaderCell{Case} & \TableHeaderCell{Response APDU} & \TableHeaderCell{PD Handling} & \TableHeaderCell{OSDP Payload}}
   Complete response & \ApduTemplate{7C...}\ApduResponse{82...}\ApduStatus{9000} & Strip only the ISO status word. & Carry the complete \ApduTemplate{7C} Dynamic Authentication Template in \texttt{osdp\_CRAUTHR} or \texttt{osdp\_PIVSTATUS}. \\\hline
-  Additional response bytes & \ApduStatus{61XX} & Issue GET RESPONSE with Le \code{min(SW2 count, 0xFF)}; \code{6100} uses \code{0xFF}. & Concatenate returned data before reporting the final \ApduTemplate{7C} template. \\\hline
-  GET RESPONSE command & \ApduHeader{00C00000}\ApduLength{[Le]} & Retrieve remaining card response bytes with an explicit nonzero length up to \code{0xFF}. & Not exposed directly to the ACU. \\\hline
+  Additional response bytes & \ApduStatus{61XX} & Use SW2 as short Le, including zero for \code{0x100} bytes. Apply the native NEXGEN exception only when configured. & Concatenate returned data before reporting the final \ApduTemplate{7C} template. \\\hline
+  GET RESPONSE command & \ApduHeader{00C00000}\ApduLength{[Le]} & Retrieve the next portion of the response. & Not exposed directly to the ACU. \\\hline
   Credential error & \ApduStatus{69..} or \ApduStatus{6A..} & Preserve command failure detail. & Auto reports terminal PIVSTATUS Result \code{0x06} with the applicable status word; commanded CRAUTH uses PIVERROR. \\\hline
 \end{SimpleTable}
 
 \begin{SimpleTable}{PIV Auto APDU Reference: OPACITY / VCI Context}{4}
   {|L{0.20\SimpleUsableWidth}|K{0.31\SimpleUsableWidth}|K{0.14\SimpleUsableWidth}|L{0.35\SimpleUsableWidth}|}
   {\TableHeaderCell{Operation} & \TableHeaderCell{Command Shape} & \TableHeaderCell{Key Ref} & \TableHeaderCell{Relationship to PIV Auto}}
-  OPACITY establish & \ApduHeader{0087[27/2E]04}\ApduLength{[Lc]}\ApduTemplate{7C...81...}\ApduResponse{8200} & \ApduHeader{04} & Establishes credential SM after CVC and cryptogram verification. Contactless VCI also depends on Discovery policy and pairing when required. \\\hline
-  PIV Auto challenge & \ApduHeader{0087[alg][9A/9E]}\ApduLength{[Lc]}\ApduTemplate{7C...}\ApduResponse{8200}\ApduTemplate{81...}\ApduChallenge{...}\ApduLength{[FF/FFFF]} & \ApduHeader{9A}/\ApduHeader{9E} & Performs the autonomous key challenge after card preparation and any required VCI setup. \\\hline
+  OPACITY establish & \ApduHeader{0087[27/2E]04}\ApduLength{[Lc]}\ApduTemplate{7C...81...}\ApduResponse{8200}\ApduLength{00} & \ApduHeader{04} & Establishes credential SM after CVC and cryptogram verification. Contactless VCI also depends on Discovery policy and pairing when required. \\\hline
+  PIV Auto challenge & \ApduHeader{0087[alg][9A/9E]}\ApduLength{[Lc]}\ApduTemplate{7C...}\ApduResponse{8200}\ApduTemplate{81...}\ApduChallenge{...}\ApduLength{[00/0000]} & \ApduHeader{9A}/\ApduHeader{9E} & Performs the autonomous key challenge after card preparation and any required VCI setup. \\\hline
   Response handling & \ApduTemplate{7C...}\ApduResponse{82...}\ApduStatus{9000} & \ApduHeader{9A}/\ApduHeader{9E} & The PD reports the returned signed response bytes exactly, excluding only SW1/SW2. \\\hline
 \end{SimpleTable}
 

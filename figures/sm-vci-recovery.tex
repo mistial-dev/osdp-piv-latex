@@ -20,15 +20,18 @@
   \textbf{3. ACU validates and loads the trust anchor}\\[3pt]
   The ACU validates the signer certificate against an authorized root and
   deployment policy. After validation, PIVVCILOADTA loads the anchor.
-  The ACU reapplies PIVMODE to start a new automatic attempt.};
+  After the polled inventory confirms the load, the ACU reapplies PIVMODE
+  with a fresh Series and Challenge Derivation Key.};
 \node[recoverybox,anchor=north] (pair) at ([yshift=-0.45cm]trust.south) {
   \textbf{4. PD reports pairing required; ACU supplies the code}\\[3pt]
   SM succeeds, but this credential requires pairing. PIV Auto reports
   Result 0x05, Detail 0x01 and ends the attempt. The ACU sends PIVXMITPAIRING
-  and waits for status confirming SM and VCI.};
+  with the Presentation Identifier from PIVSTATUS and waits for matching
+  status confirming SM and VCI.};
 \node[recoverybox,anchor=north] (auth) at ([yshift=-0.45cm]pair.south) {
   \textbf{5. ACU completes authentication in commanded mode}\\[3pt]
-  PIVSPE Mode 0x01 collects and verifies the PIN. The ACU obtains the 0x9A
+  PIVSPE Mode 0x01 uses the same Presentation Identifier to collect and verify
+  the PIN. The ACU obtains the 0x9A
   certificate with PIVGETDATA and sends a fresh challenge with CRAUTH.
   The ACU validates the certificate and response before deciding access.
   The existing SM and PIN state remain in use.};

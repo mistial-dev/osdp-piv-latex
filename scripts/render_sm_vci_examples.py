@@ -84,8 +84,10 @@ def note(raw, fallback):
             return f"Diagnostic: total 0x{total:04X}, offset 0x{offset:04X}, fragment 0x{size:04X}."
         if payload[1] != 1:
             raise ValueError("unknown CARDSTATUSR type")
-        state = {0: "SM absent", 1: "SM and VCI established", 2: "SM established without VCI"}[payload[3]]
-        return "Status " + f"0x{payload[3]:02X}" + ": " + state + "."
+        presentation = int.from_bytes(payload[2:6], "little")
+        state = {0: "SM absent", 1: "SM and VCI established", 2: "SM established without VCI",
+                 3: "credential blocked after SM failure"}[payload[7]]
+        return f"Presentation 0x{presentation:08X}; security status 0x{payload[7]:02X}: {state}."
     if payload[0] == 0x86:
         return {0: "Result 0x00: requested PIN operation completed.",
                 3: "Result 0x03: PIN mismatch.",
@@ -138,7 +140,7 @@ def render(document):
                 description = (note(raw, exchange["notes"])
                                if key == "reply" and example["id"] != "auto-status-word" else exchange["notes"])
                 request = bytes.fromhex(exchange["request"])
-                if key == "reply" and request[5:7] == bytes.fromhex("AA00"):
+                if key == "reply" and request[5] == 0xAA and request[10] == 0:
                     description = {0: "Cache empty; credential PIN verification absent.",
                                    1: "Cached PIN available; credential PIN verification absent.",
                                    2: "Cache empty; credential PIN verified.",

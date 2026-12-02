@@ -2,6 +2,7 @@
 """Bounded CRAUTH framing model using an existing credential capture."""
 import json
 import struct
+from collections import deque
 from pathlib import Path
 
 from pivdata_simulator import decode_frame, frame
@@ -11,10 +12,14 @@ SOURCE = "test-vectors/vci-cvc-corpus/vci-contactless-card04/source-vector.json"
 OUTPUT = ROOT / "worked-examples/crauth/examples.json"
 
 
-def request_format(first_data):
+def request_format(first_data, *, enhanced_enabled):
     if not first_data:
         raise ValueError("first fragment must contain data")
-    return "3.0" if first_data[0] == 0xFF else "2.2"
+    if not enhanced_enabled:
+        return "2.2"
+    if first_data[0] != 0xFF:
+        raise ValueError("Enhanced CRAUTH requires its Format Marker")
+    return "enhanced"
 
 
 def multipart(code, data, offset, count):
@@ -23,9 +28,11 @@ def multipart(code, data, offset, count):
 
 
 class Peripheral:
-    """New-format-only PD. Credential execution is a checked fixture lookup."""
-    def __init__(self, expected, response, failure=None, fail_after_data=False):
+    """Credential execution is a checked fixture lookup in either enabled format."""
+    def __init__(self, expected, response, failure=None, fail_after_data=False, *, legacy_expected=None, enhanced_enabled=True):
         self.expected, self.response = expected, response
+        self.legacy_expected = legacy_expected
+        self.enhanced_enabled = enhanced_enabled
         self.failure, self.fail_after_data = failure, fail_after_data
         self.pending_error = None
         self.data = bytearray()
@@ -33,8 +40,11 @@ class Peripheral:
         self.ready = False
         self.offset = 0
         self.credential_calls = 0
+        self.base_events = deque()
+        self.event_before_result = False
         self.last_packet = self.last_reply = None
         self.last_sequence = None
+        self.format = None
 
     def reset_transaction(self):
         """Clear operation state without losing the link retransmission cache."""
@@ -43,6 +53,8 @@ class Peripheral:
         self.ready = False
         self.offset = 0
         self.pending_error = None
+        self.format = None
+        self.event_before_result = False
 
     def exchange(self, packet):
         address, sequence, payload = decode_frame(packet)
@@ -64,28 +76,45 @@ class Peripheral:
         if payload[:1] == b"\xa5":
             if self.ready:
                 return b"\x41\x09"
-            if len(payload) < 8:
+            if not self.enhanced_enabled and self.legacy_expected is None:
+                return b"\x41\x03"
+            if len(payload) < 7:
                 return b"\x41\x02"
             total, offset, count = struct.unpack("<HHH", payload[1:7])
+            if len(payload) == 7 and count == 0 and self.total == total and offset >= total:
+                self.reset_transaction()
+                return b"\x40"
+            if count == 0:
+                return b"\x41\x02"
             if (count != len(payload) - 7 or offset != len(self.data)
                     or total < 3 or offset + count > total
                     or self.total not in (None, total)):
                 self.reset_transaction()
                 return b"\x41\x09"
-            if self.total is None and request_format(payload[7:]) != "3.0":
-                return b"\x41\x09"
+            if self.total is None:
+                try:
+                    self.format = request_format(payload[7:], enhanced_enabled=self.enhanced_enabled)
+                except ValueError:
+                    return b"\x41\x09"
             self.total = total
             self.data.extend(payload[7:])
             if len(self.data) == total:
                 self.ready = True
-                if bytes(self.data) != self.expected:
+                expected = self.legacy_expected if self.format == "2.2" else self.expected
+                if bytes(self.data) != expected:
+                    if self.format == "2.2":
+                        self.reset_transaction()
+                        return b"\x41\x09"
                     self.pending_error = bytes.fromhex("8A0500")
                 else:
                     self.credential_calls += 1
             return b"\x40"
         if payload == b"\x60":
             if not self.ready:
-                return b"\x40"
+                return self.base_events.popleft() if self.base_events else b"\x40"
+            if self.offset == 0 and not self.event_before_result and self.base_events:
+                self.event_before_result = True
+                return self.base_events.popleft()
             error = self.pending_error
             if error is None and self.failure and (not self.fail_after_data or self.offset):
                 error = self.failure

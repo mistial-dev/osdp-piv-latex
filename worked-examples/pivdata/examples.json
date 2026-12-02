@@ -1028,7 +1028,7 @@
     },
     {
       "name": "malformed-request",
-      "request_hex": "A300",
+      "request_hex": "A3007E0000000000",
       "card_response_hex": "",
       "expected_error": 5,
       "provenance": {
@@ -1037,7 +1037,7 @@
       },
       "exchanges": [
         {
-          "command_hex": "5301090005A3006664",
+          "command_hex": "53010F0005A3007E00000000002BB9",
           "reply_hex": "5381080005403935"
         },
         {

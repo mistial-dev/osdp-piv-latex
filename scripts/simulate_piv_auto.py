@@ -5,10 +5,10 @@ This is a readable protocol demonstration, not an OSDP packet parser. The log
 shows representative ACU, PD, and card actions while every cryptographic claim
 in the flow is actually computed and verified:
 
-* the ACU configures fixed-width PIV Auto counters and supplemental entropy;
+* the ACU configures fixed-width PIV Auto counters and a synthetic Challenge Derivation Key;
 * the PD validates a CVC chain using a loaded trust anchor and an intermediate
   CVC;
-* the PD derives a PIV Auto challenge with KMAC256; and
+* the PD derives a PIV Auto challenge with AES-CMAC, then hashes it with SHA-2; and
 * the card signs the challenge with the card authentication private key.
 
 The card-authentication keys and certificates are reusable demonstration
@@ -20,6 +20,7 @@ must be used for production systems.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from dataclasses import dataclass
@@ -36,17 +37,20 @@ from cryptography.x509.oid import ExtensionOID
 from piv_auto_apdu import (
     INFORMATIVE_LEGACY_PROFILE_IDS,
     PROFILES,
-    PIV_AUTO_CHALLENGE_CUSTOMIZATION,
+    PIV_AUTO_CHALLENGE_LABEL,
     PIV_AUTO_PROFILE_IDS,
-    PIV_AUTO_KDK_CUSTOMIZATION,
+    PIV_AUTO_TEMPLATE_PREFIX,
     derive_piv_auto_challenge,
-    derive_piv_auto_kdk,
     general_authenticate_apdu,
     parse_dynamic_auth_response,
     profile_input,
     simulate_card_response,
+    validate_challenge_key,
     verify_card_response,
 )
+from piv_auto_state import AttemptCounter, AutoStatus, ControllerConfiguration
+from piv_identity import require_piv_identity
+from validate_vci_chain import parse_cvc, verify_signature as validate_cvc_signature
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -56,12 +60,8 @@ DEFAULT_CVC_VECTOR_DIR = REPO_ROOT / "test-vectors" / "vci-trust-anchors" / "car
 
 FASCN = bytes.fromhex("D13810D828AB6C10C339E5A1685A08C92ADE0A6184E739C3E7")
 UUID = bytes.fromhex("09D49C7EFDD0432EACEA268AE905274C")
-DEFAULT_SC2_KEYS = bytes.fromhex(
-    "00112233445566778899AABBCCDDEEFF"
-    "102132435465768798A9BACBDCEDFE0F"
-    "FFEEDDCCBBAA99887766554433221100"
-)
-DEFAULT_SUPPLEMENTAL_ENTROPY = bytes.fromhex(
+DEMO_PRESENTATION_ID = 1
+DEFAULT_CHALLENGE_KEY = bytes.fromhex(
     "00112233445566778899AABBCCDDEEFF"
     "102132435465768798A9BACBDCEDFE0F"
 )
@@ -155,19 +155,6 @@ def encode_oid(oid: str) -> bytes:
     return bytes(encoded)
 
 
-def decode_oid(value: bytes) -> str:
-    """Decode an OBJECT IDENTIFIER value for log output and signature checks."""
-    first = value[0]
-    numbers = [first // 40, first % 40]
-    acc = 0
-    for byte in value[1:]:
-        acc = (acc << 7) | (byte & 0x7F)
-        if not byte & 0x80:
-            numbers.append(acc)
-            acc = 0
-    return ".".join(str(number) for number in numbers)
-
-
 def hexstr(data: bytes) -> str:
     """Return upper-case hex for stable JSON output."""
     return data.hex().upper()
@@ -238,23 +225,6 @@ def sign_bytes(private_key: object, data: bytes) -> tuple[str, bytes]:
     raise TypeError(f"unsupported private key: {private_key.__class__.__name__}")
 
 
-def verify_signature(public_key: object, algorithm_oid: str, data: bytes, signature: bytes) -> None:
-    """Verify bytes with the public-key algorithm named by the CVC signature."""
-    if isinstance(public_key, rsa.RSAPublicKey) and algorithm_oid == OID_RSA_SHA256:
-        public_key.verify(signature, data, padding.PKCS1v15(), hashes.SHA256())
-        return
-    if isinstance(public_key, rsa.RSAPublicKey) and algorithm_oid == OID_RSA_SHA384:
-        public_key.verify(signature, data, padding.PKCS1v15(), hashes.SHA384())
-        return
-    if isinstance(public_key, ec.EllipticCurvePublicKey) and algorithm_oid == OID_ECDSA_SHA256:
-        public_key.verify(signature, data, ec.ECDSA(hashes.SHA256()))
-        return
-    if isinstance(public_key, ec.EllipticCurvePublicKey) and algorithm_oid == OID_ECDSA_SHA384:
-        public_key.verify(signature, data, ec.ECDSA(hashes.SHA384()))
-        return
-    raise ValueError(f"unsupported signature/public-key combination: {algorithm_oid}")
-
-
 def make_signature_object(algorithm_oid: str, signature: bytes) -> bytes:
     """Create the proposal's DigitalSignature object.
 
@@ -268,73 +238,6 @@ def make_signature_object(algorithm_oid: str, signature: bytes) -> bytes:
         alg_id = encode_tlv(b"\x30", oid_tlv)
     bit_string = encode_tlv(b"\x03", b"\x00" + signature)
     return encode_tlv(b"\x30", alg_id + bit_string)
-
-
-def parse_signature_object(value: bytes) -> tuple[str, bytes]:
-    """Parse the demo DigitalSignature object."""
-    tag, seq_value, _tlv, end = read_tlv(value, 0)
-    if tag != b"\x30" or end != len(value):
-        raise ValueError("DigitalSignature must be a single SEQUENCE")
-    alg_id, bit_string = children(seq_value)[:2]
-    alg_oid_child = children(alg_id[1])[0]
-    algorithm_oid = decode_oid(alg_oid_child[1])
-    if bit_string[0] != b"\x03" or not bit_string[1] or bit_string[1][0] != 0:
-        raise ValueError("DigitalSignature BIT STRING is malformed")
-    return algorithm_oid, bit_string[1][1:]
-
-
-def parse_public_key_object(value: bytes) -> dict[str, Any]:
-    """Parse the CVC public-key object used by the imported VCI vectors."""
-    fields = {tag.hex().upper(): field_value for tag, field_value, _ in children(value)}
-    oid_value = fields.get("06")
-    point = fields.get("86")
-    if oid_value is None or point is None:
-        raise ValueError("CVC public key object missing OID or public key point")
-    curve_oid = decode_oid(oid_value)
-    if curve_oid == OID_EC_P256:
-        curve: ec.EllipticCurve = ec.SECP256R1()
-    elif curve_oid == OID_EC_P384:
-        curve = ec.SECP384R1()
-    else:
-        raise ValueError(f"unsupported CVC curve OID: {curve_oid}")
-    return {
-        "curve_oid": curve_oid,
-        "point": point,
-        "public_key": ec.EllipticCurvePublicKey.from_encoded_point(curve, point),
-    }
-
-
-def parse_demo_cvc(cvc: bytes) -> dict[str, Any]:
-    """Parse the compact demo CVC and preserve its signed byte string."""
-    tag, value, _tlv, end = read_tlv(cvc, 0)
-    if tag != b"\x7f\x21" or end != len(cvc):
-        raise ValueError("CVC must be a single 7F21 object")
-    fields: dict[bytes, bytes] = {}
-    signed_tlvs = bytearray()
-    signature_value = None
-    for child_tag, child_value, child_tlv in children(value):
-        if child_tag == b"\x5f\x37":
-            signature_value = child_value
-        else:
-            signed_tlvs.extend(child_tlv)
-            fields[child_tag] = child_value
-    if signature_value is None:
-        raise ValueError("CVC is missing 5F37 signature")
-    algorithm_oid, signature = parse_signature_object(signature_value)
-    public_key_object = parse_public_key_object(fields[b"\x7f\x49"])
-    public_key = public_key_object["public_key"]
-    return {
-        "issuer_iin": fields[b"\x42"],
-        "subject_identifier": fields[b"\x5f\x20"],
-        "role": fields[b"\x5f\x4c"][0],
-        "public_key": public_key,
-        "public_key_curve_oid": public_key_object["curve_oid"],
-        "algorithm": key_algorithm(public_key),
-        "signed_bytes": bytes(signed_tlvs),
-        "signature_algorithm_oid": algorithm_oid,
-        "signature": signature,
-        "length": len(cvc),
-    }
 
 
 def load_vector_cvc_material(vector_dir: Path) -> dict[str, bytes]:
@@ -384,21 +287,11 @@ def fixed_width_template(
     *,
     series_counter: int,
     sequence_counter: int,
-    supplemental_entropy: bytes,
     key_ref: int = 0x9E,
     algorithm_id: int = 0x07,
 ) -> bytes:
-    """Build the fixed-width KDF input template used by PIV Auto.
-
-    The byte layout is intentionally simple for the demo and mirrors the fields
-    made normative in the proposal text:
-
-    magic/version | series | sequence | FASC-N | UUID | key ref | algorithm |
-    supplemental entropy
-    """
-    if len(supplemental_entropy) != 32:
-        raise ValueError("supplemental entropy must be exactly 32 bytes")
-    return b"OSDP-PIV-AUTO\x01" + b"".join(
+    """Build the version 2 PIV Auto KDF context in wire-field order."""
+    return PIV_AUTO_TEMPLATE_PREFIX + b"".join(
         [
             series_counter.to_bytes(4, "little"),
             sequence_counter.to_bytes(4, "little"),
@@ -406,52 +299,17 @@ def fixed_width_template(
             UUID,
             bytes([key_ref]),
             bytes([algorithm_id]),
-            supplemental_entropy,
         ]
     )
 
 
-def derive_challenge(sc2_session_keys: bytes, template: bytes, length: int = 32) -> tuple[bytes, bytes]:
-    """Derive a PIV Auto KDK and challenge digest."""
-    piv_auto_kdk = derive_piv_auto_kdk(sc2_session_keys)
-    return piv_auto_kdk, derive_piv_auto_challenge(piv_auto_kdk, template, length)
-
-
 def sign_piv_challenge(card_auth_key: object, challenge: bytes) -> bytes:
-    """Simulate the card's GENERAL AUTHENTICATE operation and return DAT bytes."""
+    """Simulate GENERAL AUTHENTICATE for the demo's RSA-2048 credential."""
     if isinstance(card_auth_key, rsa.RSAPrivateKey):
         profile = PROFILES["9e-rsa2048"]
         response = simulate_card_response(profile, card_auth_key, profile_input(profile, challenge))
         return response[:-2]
-    if isinstance(card_auth_key, ec.EllipticCurvePrivateKey):
-        signature = card_auth_key.sign(challenge, ec.ECDSA(hashes.SHA256(), deterministic_signing=True))
-        return encode_tlv(b"\x7C", encode_tlv(b"\x82", signature))
     raise TypeError(f"unsupported card key: {card_auth_key.__class__.__name__}")
-
-
-def verify_piv_response(card_auth_cert: x509.Certificate, challenge: bytes, dynamic_auth_template: bytes) -> bytes:
-    """Verify the simulated card response with the card authentication cert."""
-    fields = parse_dynamic_auth_template(dynamic_auth_template)
-    signature = fields.get("82")
-    if signature is None:
-        raise ValueError("signed response is missing tag 82")
-    public_key = card_auth_cert.public_key()
-    if isinstance(public_key, rsa.RSAPublicKey):
-        profile = PROFILES["9e-rsa2048"]
-        verify_card_response(profile, public_key, profile_input(profile, challenge), dynamic_auth_template + b"\x90\x00")
-        return signature
-    if isinstance(public_key, ec.EllipticCurvePublicKey):
-        public_key.verify(signature, challenge, ec.ECDSA(hashes.SHA256()))
-        return signature
-    raise TypeError(f"unsupported card cert key: {public_key.__class__.__name__}")
-
-
-def parse_dynamic_auth_template(template: bytes) -> dict[str, bytes]:
-    """Parse a returned 7C Dynamic Authentication Template without SW1/SW2."""
-    tag, dat_value, _tlv, end = read_tlv(template, 0)
-    if tag != b"\x7C" or end != len(template):
-        raise ValueError("signed response must be one 7C Dynamic Authentication Template")
-    return {tag.hex().upper(): value for tag, value, _ in children(dat_value)}
 
 
 def chunk_multipart_payload(
@@ -480,9 +338,14 @@ def chunk_multipart_payload(
     return fragments
 
 
-def build_pivmode_payload(series_counter: int, sequence_counter: int, supplemental_entropy: bytes) -> bytes:
+def build_pivmode_payload(
+    series_counter: int, sequence_counter: int, challenge_key: bytes, key_ref: int
+) -> bytes:
     """Build a complete PIVMODE logical payload with one PIV Auto configuration."""
-    entry = encode_tlv(b"\x01", b"\x01\x03\x00")  # PIV, contact/contactless, default AID.
+    validate_challenge_key(challenge_key)
+    if key_ref not in (0x9A, 0x9E):
+        raise ValueError("PIV Auto key reference must be 0x9A or 0x9E")
+    entry = encode_tlv(b"\x01", bytes([0x01, 0x03, 0x00, key_ref]))
     return b"".join(
         [
             b"\x01",  # PIV Auto enabled.
@@ -490,7 +353,7 @@ def build_pivmode_payload(series_counter: int, sequence_counter: int, supplement
             b"\x03",  # Contact and contactless globally permitted.
             series_counter.to_bytes(4, "little"),
             sequence_counter.to_bytes(4, "little"),
-            supplemental_entropy,
+            challenge_key,
             entry,
         ]
     )
@@ -513,7 +376,9 @@ def build_vciloada_payload(trust_anchor_record: bytes, anchor_iin: bytes, anchor
     )
 
 
-def build_status_payload(series_counter: int, sequence_counter: int, signed_response: bytes) -> bytes:
+def build_status_payload(series_counter: int, sequence_counter: int, signed_response: bytes,
+                         *, presentation_id: int, elapsed_time_us: int,
+                         card_transmit_bit_rate: int) -> bytes:
     """Build the proposed PIVSTATUSR payload before multi-part wrapping."""
     if UUID == b"\x00" * 16:
         raise SimulationFailure("PIV Auto rejected: credential UUID is unavailable")
@@ -521,6 +386,8 @@ def build_status_payload(series_counter: int, sequence_counter: int, signed_resp
         [
             b"\x00",  # Result: success.
             b"\x00",  # Detail: none.
+            b"\x01",  # Data Model: PIV.
+            presentation_id.to_bytes(4, "little"),
             series_counter.to_bytes(4, "little"),
             sequence_counter.to_bytes(4, "little"),
             FASCN,
@@ -530,7 +397,10 @@ def build_status_payload(series_counter: int, sequence_counter: int, signed_resp
             len(signed_response).to_bytes(2, "little"),
         ]
     )
-    return fixed + signed_response
+    if not (1 <= elapsed_time_us <= 0xFFFFFFFF and 1 <= card_transmit_bit_rate <= 0xFFFFFFFF):
+        raise SimulationFailure("successful PIVSTATUS requires representable, nonzero elapsed time and bit rate")
+    return (fixed + signed_response + elapsed_time_us.to_bytes(4, "little")
+            + card_transmit_bit_rate.to_bytes(4, "little"))
 
 
 def load_pem_private_key(path: Path) -> object:
@@ -567,24 +437,22 @@ def profile_key_material(profile_id: str, fixture_dir: Path) -> tuple[object, st
 
 def run_profile_crypto(
     profile_id: str,
-    piv_auto_kdk: bytes,
+    challenge_key: bytes,
     series_counter: int,
     sequence_counter: int,
-    supplemental_entropy: bytes,
     fixture_dir: Path,
 ) -> dict[str, Any]:
     """Run APDU-perfect profile crypto with committed deterministic key material."""
     profile = PROFILES[profile_id]
     key, key_source = profile_key_material(profile_id, fixture_dir)
-    digest_len = 48 if profile.digest_name == "sha384" else 32
     template = fixed_width_template(
         series_counter=series_counter,
         sequence_counter=sequence_counter,
-        supplemental_entropy=supplemental_entropy,
         key_ref=profile.key_ref,
         algorithm_id=profile.algorithm_id,
     )
-    digest = derive_piv_auto_challenge(piv_auto_kdk, template, digest_len)
+    message = derive_piv_auto_challenge(challenge_key, template)
+    digest = hashlib.new(profile.digest_name, message).digest()
     input_value = profile_input(profile, digest)
     command = general_authenticate_apdu(profile, input_value)
     response = simulate_card_response(profile, key, input_value)
@@ -599,6 +467,7 @@ def run_profile_crypto(
         "profile_note": profile.source_note,
         "algorithm_id": f"0x{profile.algorithm_id:02X}",
         "key_ref": f"0x{profile.key_ref:02X}",
+        "challenge_message_hex": hexstr(message),
         "challenge_digest_hex": hexstr(digest),
         "general_authenticate_command_hex": hexstr(command),
         "dynamic_auth_response_hex": hexstr(response),
@@ -622,20 +491,14 @@ def run_simulation(args: argparse.Namespace) -> dict[str, Any]:
     )
     card_auth = load_pkcs12(fixture_dir / "source-p12" / "card-auth.p12", "card_authentication")
 
-    sc2_session_keys = bytes.fromhex(args.sc2_session_keys)
-    if len(sc2_session_keys) != 48:
-        raise ValueError("--sc2-session-keys must be 48 bytes: S-ENC || S-MAC1 || S-MAC2")
-    if args.negative == "factory-key":
-        sc2_session_keys = b"\x00" * 48
+    challenge_key = bytes.fromhex(args.challenge_key)
+    validate_challenge_key(challenge_key)
+    factory_keys_in_use = args.negative == "factory-key"
 
     series_counter = args.series_counter
     sequence_counter = args.sequence_counter
-    supplemental_entropy = bytes.fromhex(args.supplemental_entropy)
     profile_ids = (PIV_AUTO_PROFILE_IDS + INFORMATIVE_LEGACY_PROFILE_IDS) if args.all_profiles else [args.profile]
-    if args.negative == "duplicate-counter":
-        prior_used_counters = {(series_counter, sequence_counter)}
-    else:
-        prior_used_counters = set()
+    attempts = AttemptCounter()
 
     log: dict[str, Any] = {
         "summary": {
@@ -670,19 +533,27 @@ def run_simulation(args: argparse.Namespace) -> dict[str, Any]:
         "acu_configuration": {
             "command": "osdp_PIVMODE",
             "piv_auto_enabled": True,
-            "requires_secure_channel_2": True,
-            "factory_keys_in_use": sc2_session_keys == b"\x00" * 48,
+            "compatible_secure_channel_versions": ["2.2", "3.0"],
+            "factory_keys_in_use": factory_keys_in_use,
             "series_counter": series_counter,
             "sequence_counter": sequence_counter,
-            "supplemental_entropy_hex": hexstr(supplemental_entropy),
-            "supplemental_entropy_width_bytes": len(supplemental_entropy),
+            "synthetic_challenge_derivation_key_hex": hexstr(challenge_key),
         },
     }
 
-    if sc2_session_keys == b"\x00" * 48:
-        raise SimulationFailure("PIV Auto rejected: SC 2.0 is using factory/default key material")
-    if (series_counter, sequence_counter) in prior_used_counters:
-        raise SimulationFailure("PIV Auto rejected: duplicate sequence counter within this series")
+    if factory_keys_in_use:
+        raise SimulationFailure("PIV Auto rejected: Secure Channel is using factory/default key material")
+    pivmode_payload = build_pivmode_payload(series_counter, sequence_counter, challenge_key, 0x9E)
+    controller = ControllerConfiguration("demo-session")
+    controller.propose(pivmode_payload)
+    attempts.configure("demo-session", series_counter, sequence_counter, challenge_key)
+    controller.outcome("demo-session", accepted=True)
+    pd_series, pd_sequence = attempts.reserve("demo-session", DEMO_PRESENTATION_ID)
+    if args.negative == "duplicate-counter":
+        try:
+            attempts.configure("demo-session", series_counter, sequence_counter, challenge_key)
+        except ValueError as exc:
+            raise SimulationFailure("PIV Auto rejected: repeated Series") from exc
 
     verify_cert_signed_by(intermediate_ca.certificate, root.certificate)
     verify_cert_signed_by(cvc_signer.certificate, intermediate_ca.certificate)
@@ -704,44 +575,46 @@ def run_simulation(args: argparse.Namespace) -> dict[str, Any]:
         loaded_anchor_iin = anchor_fields[b"\x42"]
         loaded_anchor_key = serialization.load_der_public_key(anchor_fields[b"\x7f\x49"])
 
-    parsed_intermediate = parse_demo_cvc(intermediate_cvc)
-    parsed_secure = parse_demo_cvc(secure_cvc)
+    parsed_intermediate = parse_cvc(intermediate_cvc, "Intermediate CVC", intermediate=True)
+    parsed_secure = parse_cvc(secure_cvc, "Secure CVC")
     if args.negative == "missing-intermediate-cvc":
         raise SimulationFailure("PD cannot validate secure CVC: intermediate CVC evidence is missing")
 
-    if parsed_intermediate["issuer_iin"] != loaded_anchor_iin:
+    if parsed_intermediate["iin"] != loaded_anchor_iin:
         raise SimulationFailure("PD rejected intermediate CVC: issuer IIN does not match loaded trust anchor")
-    verify_signature(
+    valid, error = validate_cvc_signature(
         loaded_anchor_key,
         parsed_intermediate["signature_algorithm_oid"],
-        parsed_intermediate["signed_bytes"],
         parsed_intermediate["signature"],
+        parsed_intermediate["tbs"],
     )
-    if parsed_secure["issuer_iin"] != parsed_intermediate["subject_identifier"]:
+    if not valid:
+        raise SimulationFailure(f"PD rejected intermediate CVC: {error}")
+    if parsed_secure["iin"] != parsed_intermediate["subject_identifier"]:
         raise SimulationFailure("PD rejected secure CVC: issuer IIN does not match intermediate CVC subject")
-    verify_signature(
+    valid, error = validate_cvc_signature(
         parsed_intermediate["public_key"],
         parsed_secure["signature_algorithm_oid"],
-        parsed_secure["signed_bytes"],
         parsed_secure["signature"],
+        parsed_secure["tbs"],
     )
+    if not valid:
+        raise SimulationFailure(f"PD rejected secure CVC: {error}")
 
     template = fixed_width_template(
-        series_counter=series_counter,
-        sequence_counter=sequence_counter,
-        supplemental_entropy=supplemental_entropy,
+        series_counter=pd_series,
+        sequence_counter=pd_sequence,
     )
-    piv_auto_kdk, challenge = derive_challenge(sc2_session_keys, template)
+    challenge_message = derive_piv_auto_challenge(challenge_key, template)
+    challenge = hashlib.sha256(challenge_message).digest()
     signed_response = sign_piv_challenge(card_auth.private_key, challenge)
     if args.negative == "tampered-response":
         signed_response = signed_response[:-1] + bytes([signed_response[-1] ^ 0x01])
-    try:
-        signature = verify_piv_response(card_auth.certificate, challenge, signed_response)
-    except InvalidSignature as exc:
-        raise SimulationFailure("ACU rejected signed response: card authentication signature is invalid") from exc
-
-    status_payload = build_status_payload(series_counter, sequence_counter, signed_response)
-    pivmode_payload = build_pivmode_payload(series_counter, sequence_counter, supplemental_entropy)
+    status_payload = build_status_payload(
+        pd_series, pd_sequence, signed_response, presentation_id=DEMO_PRESENTATION_ID,
+        elapsed_time_us=180_400,  # Illustrative card exchange, including a 20 ms wait.
+        card_transmit_bit_rate=105_938,
+    )
     vciloada_payload = build_vciloada_payload(trust_anchor_record, loaded_anchor_iin)
     status_fragments = chunk_multipart_payload(
         status_payload,
@@ -749,6 +622,20 @@ def run_simulation(args: argparse.Namespace) -> dict[str, Any]:
         message="osdp_PIVSTATUS",
         message_code="0x89",
     )
+    status = AutoStatus.from_fragments(status_fragments)
+    identity_binding = require_piv_identity(
+        card_auth.certificate, status.fascn, status.uuid, allow_legacy_fascn=True,
+    )
+    try:
+        status.verify(expected_model=controller.installed[45],
+                      expected_presentation_id=DEMO_PRESENTATION_ID,
+                      counters=(series_counter, sequence_counter),
+                      challenge_key=controller.installed[11:43], identity=(FASCN, UUID),
+                      profile=PROFILES["9e-rsa2048"], public_key=card_auth.certificate.public_key())
+    except InvalidSignature as exc:
+        raise SimulationFailure("ACU rejected signed response: card authentication signature is invalid") from exc
+    signature = parse_dynamic_auth_response(status.proof)["82"]
+    attempts.delivered()
 
     generated_dir = fixture_dir / "generated"
     generated_dir.mkdir(parents=True, exist_ok=True)
@@ -773,14 +660,14 @@ def run_simulation(args: argparse.Namespace) -> dict[str, Any]:
                 },
                 "intermediate_cvc": {
                     "present": True,
-                    "issuer_iin": hexstr(parsed_intermediate["issuer_iin"]),
+                    "issuer_iin": hexstr(parsed_intermediate["iin"]),
                     "subject_identifier": hexstr(parsed_intermediate["subject_identifier"]),
-                    "role": f"0x{parsed_intermediate['role']:02X}",
+                    "role": f"0x{parsed_intermediate['role'].hex().upper()}",
                     "signature_verified_with_loaded_anchor": True,
                     "length": parsed_intermediate["length"],
                 },
                 "secure_cvc": {
-                    "issuer_iin": hexstr(parsed_secure["issuer_iin"]),
+                    "issuer_iin": hexstr(parsed_secure["iin"]),
                     "subject_identifier": hexstr(parsed_secure["subject_identifier"]),
                     "signature_verified_with_intermediate_cvc": True,
                     "length": parsed_secure["length"],
@@ -788,15 +675,12 @@ def run_simulation(args: argparse.Namespace) -> dict[str, Any]:
                 "scope": "PD validates the direct or intermediate CVC chain needed for VCI establishment.",
             },
             "kdf": {
-                "kdk_algorithm": "KMAC256",
-                "kdk_customization": PIV_AUTO_KDK_CUSTOMIZATION.decode("ascii"),
-                "sc2_session_keys_hex": hexstr(sc2_session_keys),
-                "piv_auto_kdk_hex": hexstr(piv_auto_kdk),
-                "challenge_algorithm": "KMAC256",
-                "challenge_customization": PIV_AUTO_CHALLENGE_CUSTOMIZATION.decode("ascii"),
+                "challenge_algorithm": "SP 800-108 counter-mode AES-256-CMAC",
+                "challenge_label": PIV_AUTO_CHALLENGE_LABEL.decode("ascii"),
                 "fixed_template_hex": hexstr(template),
-                "challenge_length": len(challenge),
-                "challenge_hex": hexstr(challenge),
+                "challenge_message_hex": hexstr(challenge_message),
+                "challenge_digest_algorithm": "SHA-256",
+                "challenge_digest_hex": hexstr(challenge),
             },
             "card_operation": {
                 "apdu": "GENERAL AUTHENTICATE, key reference 0x9E, RSA-2048",
@@ -809,12 +693,16 @@ def run_simulation(args: argparse.Namespace) -> dict[str, Any]:
                 "response_82_length": len(signature),
             },
             "profile_coverage": [
-                run_profile_crypto(profile_id, piv_auto_kdk, series_counter, sequence_counter, supplemental_entropy, fixture_dir)
+                run_profile_crypto(profile_id, challenge_key, series_counter, sequence_counter, fixture_dir)
                 for profile_id in profile_ids
             ],
             "poll_response": {
                 "reply": "osdp_PIVSTATUS",
                 "reply_code": "0x89",
+                "data_model": f"0x{status.data_model:02X}",
+                "presentation_id": status.presentation_id,
+                "elapsed_time_us": status.elapsed_time_us,
+                "card_transmit_bit_rate": status.card_transmit_bit_rate,
                 "multi_part_fragment_size": args.fragment_size,
                 "payload_length": len(status_payload),
                 "fragments": status_fragments,
@@ -862,7 +750,7 @@ def run_simulation(args: argparse.Namespace) -> dict[str, Any]:
                     {
                         "certificate": "certs/card-auth.crt",
                         "subject": cert_label(card_auth.certificate),
-                        "signature_verified_by": "deployment PIV certificate path policy",
+                        "deployment_path_validation_performed": False,
                         "note": (
                             "The secure messaging CVC evidence and the PIV Auto card-authentication "
                             "key are separate fixture sources. The ACU accepts the PIV Auto response "
@@ -876,7 +764,9 @@ def run_simulation(args: argparse.Namespace) -> dict[str, Any]:
                     "and revocation decisions before accepting the establishment result."
                 ),
                 "card_response_signature_verified": True,
-                "counter_uniqueness_checked_by_acu": True,
+                "status_counters_match_expected_attempt": True,
+                "identity_binding": identity_binding,
+                "uuid_source": "Synthetic fixture identity. The legacy certificate binds only FASC-N.",
             },
             "generated_files": {
                 "trust_anchor": "test-vectors/piv-auto-demo/generated/loaded-intermediate-ca-trust-anchor.bin",
@@ -915,14 +805,9 @@ def main() -> int:
         help="Exercise supported PIV Auto profiles plus informative legacy RSA-1024 test-only profiles",
     )
     parser.add_argument(
-        "--supplemental-entropy",
-        default=hexstr(DEFAULT_SUPPLEMENTAL_ENTROPY),
-        help="32-byte supplemental entropy as hex; all zeroes are allowed but not recommended",
-    )
-    parser.add_argument(
-        "--sc2-session-keys",
-        default=hexstr(DEFAULT_SC2_KEYS),
-        help="48-byte S-ENC || S-MAC1 || S-MAC2 simulated SC 2.0 session-key material as hex",
+        "--challenge-derivation-key", "--challenge-seed", dest="challenge_key",
+        default=hexstr(DEFAULT_CHALLENGE_KEY),
+        help="32-byte nonzero synthetic derivation key in hex. It appears in the report and payload. Never supply production secrets.",
     )
     parser.add_argument(
         "--negative",

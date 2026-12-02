@@ -14,6 +14,7 @@ import json
 import re
 import sys
 from datetime import datetime, timezone
+from hashlib import sha1
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +31,6 @@ OID_EC_P384 = "1.3.132.0.34"
 OID_ECDSA_SHA256 = "1.2.840.10045.4.3.2"
 OID_ECDSA_SHA384 = "1.2.840.10045.4.3.3"
 OID_RSA_SHA256 = "1.2.840.113549.1.1.11"
-OID_RSA_SHA384 = "1.2.840.113549.1.1.12"
 OID_PIV_CONTENT_SIGNING_EKU = "2.16.840.1.101.3.6.7"
 OID_PIVI_CONTENT_SIGNING_EKU = "2.16.840.1.101.3.8.7"
 
@@ -152,16 +152,28 @@ def parse_anchor(data: bytes) -> dict[str, Any]:
     tag, _, value, _, end = read_tlv(data, 0)
     if end != len(data) or tag != b"\x7f\x50":
         raise ValueError("anchor must be a single 7F50 trust anchor record")
-    fields = {tag.hex().upper(): value for tag, _, value, _ in children(value)}
-    if fields.get("80") != b"\x01":
+    fields = children(value)
+    if [tag for tag, _, _, _ in fields] != [b"\x80", b"\x42", b"\x7f\x49"]:
+        raise ValueError("anchor must contain ordered profile, IIN, and SPKI fields")
+    profile, iin, spki = (value for _, _, value, _ in fields)
+    if profile != b"\x01":
         raise ValueError("unsupported trust anchor record profile")
-    iin = fields.get("42")
-    spki = fields.get("7F49")
-    if iin is None or len(iin) != 8:
+    if len(iin) != 8:
         raise ValueError("trust anchor record missing 8-byte tag 42 IIN")
-    if spki is None:
-        raise ValueError("trust anchor record missing tag 7F49 SubjectPublicKeyInfo")
+    if not 1 <= len(spki) <= 0x0226:
+        raise ValueError("invalid trust anchor SPKI length")
     public_key = serialization.load_der_public_key(spki)
+    if public_key.public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    ) != spki:
+        raise ValueError("anchor key must be encoded in DER SubjectPublicKeyInfo")
+    if isinstance(public_key, rsa.RSAPublicKey):
+        if public_key.key_size not in (2048, 3072, 4096):
+            raise ValueError("unsupported RSA trust anchor key size")
+    elif not isinstance(public_key, ec.EllipticCurvePublicKey) or not isinstance(
+        public_key.curve, (ec.SECP256R1, ec.SECP384R1)
+    ):
+        raise ValueError("unsupported trust anchor public key")
     return {
         "iin": iin,
         "spki": spki,
@@ -192,18 +204,27 @@ def parse_signature(sig_value: bytes) -> dict[str, Any]:
     alg_children = children(alg_value)
     if not alg_children or alg_children[0][0] != b"\x06":
         raise ValueError("AlgorithmIdentifier missing algorithm OID")
+    oid = decode_oid(alg_children[0][2])
+    parameters = [encoded for _, _, _, encoded in alg_children[1:]]
+    if oid == OID_RSA_SHA256:
+        if parameters != [b"\x05\x00"]:
+            raise ValueError("Intermediate CVC RSA signature parameters must be NULL")
+    elif oid in (OID_ECDSA_SHA256, OID_ECDSA_SHA384):
+        if parameters:
+            raise ValueError("secure messaging CVC ECDSA parameters must be absent")
+    else:
+        raise ValueError("unsupported CVC signature algorithm")
     if not bit_value or bit_value[0] != 0:
         raise ValueError("signature BIT STRING must have zero unused bits")
-    return {"algorithm_oid": decode_oid(alg_children[0][2]), "signature": bit_value[1:]}
+    return {"algorithm_oid": oid, "signature": bit_value[1:]}
 
 
 def parse_public_key_object(value: bytes) -> dict[str, Any]:
     """Parse the CVC EC public-key object used by current secure CVCs."""
-    fields = {tag.hex().upper(): field_value for tag, _, field_value, _ in children(value)}
-    oid_value = fields.get("06")
-    point = fields.get("86")
-    if oid_value is None or point is None:
-        raise ValueError("CVC public key object missing OID or public key point")
+    fields = children(value)
+    if [tag for tag, _, _, _ in fields] != [b"\x06", b"\x86"]:
+        raise ValueError("CVC public key object must contain ordered OID and public key point")
+    oid_value, point = (value for _, _, value, _ in fields)
     curve_oid = decode_oid(oid_value)
     if curve_oid == OID_EC_P256:
         curve: ec.EllipticCurve = ec.SECP256R1()
@@ -211,33 +232,50 @@ def parse_public_key_object(value: bytes) -> dict[str, Any]:
         curve = ec.SECP384R1()
     else:
         raise ValueError(f"unsupported CVC curve OID: {curve_oid}")
+    if len(point) != 1 + 2 * (curve.key_size // 8) or point[0] != 0x04:
+        raise ValueError("CVC public key point must use uncompressed encoding")
     return {
         "curve_oid": curve_oid,
         "point": point,
+        "point_tlv": fields[1][3],
         "public_key": ec.EllipticCurvePublicKey.from_encoded_point(curve, point),
     }
 
 
-def parse_cvc(data: bytes, label: str) -> dict[str, Any]:
+def parse_cvc(data: bytes, label: str, *, intermediate: bool = False) -> dict[str, Any]:
     """Parse a 7F21 CVC and build the exact to-be-signed byte string."""
-    tag, _, value, tlv, end = read_tlv(data, 0)
+    tag, _, value, _, end = read_tlv(data, 0)
     if tag != b"\x7f\x21" or end != len(data):
         raise ValueError(f"{label} must be a single 7F21 CVC")
     parsed_children = children(value)
-    fields = {tag.hex().upper(): field_value for tag, _, field_value, _ in parsed_children}
-    tbs = b"".join(tlv for tag, _, _, tlv in parsed_children if tag != b"\x5f\x37")
-    if "5F37" not in fields:
-        raise ValueError(f"{label} missing DigitalSignature object")
-    public_key_object = parse_public_key_object(fields["7F49"])
-    signature = parse_signature(fields["5F37"])
+    expected_tags = tuple(bytes.fromhex(tag) for tag in ("5F29", "42", "5F20", "7F49", "5F4C", "5F37"))
+    if tuple(field[0] for field in parsed_children) != expected_tags:
+        raise ValueError(f"{label} has invalid CVC field order or count")
+    profile, iin, subject, public_key, role, sig = (field[2] for field in parsed_children)
+    if profile != b"\x80" or len(iin) != 8:
+        raise ValueError(f"{label} has invalid CVC profile or IIN")
+    if len(subject) != (8 if intermediate else 16) or role != (b"\x12" if intermediate else b"\x00"):
+        raise ValueError(f"{label} has invalid CVC subject length or role")
+    public_key_object = parse_public_key_object(public_key)
+    signature = parse_signature(sig)
+    if intermediate:
+        identifier = sha1(public_key_object["point_tlv"], usedforsecurity=False).digest()[:8]
+        if subject != identifier:
+            raise ValueError(f"{label} subject identifier does not match its public-key object")
+        expected_oid = OID_RSA_SHA256
+    else:
+        expected_oid = (OID_ECDSA_SHA256 if public_key_object["curve_oid"] == OID_EC_P256
+                        else OID_ECDSA_SHA384)
+    if signature["algorithm_oid"] != expected_oid:
+        raise ValueError(f"{label} signature algorithm does not match its CVC profile")
     return {
         "label": label,
         "raw": data,
-        "tbs": tbs,
-        "profile": fields.get("5F29", b"").hex().upper(),
-        "iin": fields.get("42", b""),
-        "subject_identifier": fields.get("5F20", b""),
-        "role": fields.get("5F4C", b""),
+        "tbs": b"".join(field[3] for field in parsed_children[:-1]),
+        "profile": profile.hex().upper(),
+        "iin": iin,
+        "subject_identifier": subject,
+        "role": role,
         "public_key": public_key_object["public_key"],
         "public_key_curve_oid": public_key_object["curve_oid"],
         "signature_algorithm_oid": signature["algorithm_oid"],
@@ -250,21 +288,17 @@ def verify_signature(public_key: object, algorithm_oid: str, signature: bytes, t
     """Verify a CVC or Intermediate CVC signature with RSA or ECDSA."""
     try:
         if algorithm_oid == OID_ECDSA_SHA256:
-            if not isinstance(public_key, ec.EllipticCurvePublicKey):
-                return False, "ECDSA signature requires EC public key"
+            if not isinstance(public_key, ec.EllipticCurvePublicKey) or not isinstance(public_key.curve, ec.SECP256R1):
+                return False, "ECDSA with SHA-256 requires a P-256 issuer key"
             public_key.verify(signature, tbs, ec.ECDSA(hashes.SHA256()))
         elif algorithm_oid == OID_ECDSA_SHA384:
-            if not isinstance(public_key, ec.EllipticCurvePublicKey):
-                return False, "ECDSA signature requires EC public key"
+            if not isinstance(public_key, ec.EllipticCurvePublicKey) or not isinstance(public_key.curve, ec.SECP384R1):
+                return False, "ECDSA with SHA-384 requires a P-384 issuer key"
             public_key.verify(signature, tbs, ec.ECDSA(hashes.SHA384()))
         elif algorithm_oid == OID_RSA_SHA256:
             if not isinstance(public_key, rsa.RSAPublicKey):
                 return False, "RSA signature requires RSA public key"
             public_key.verify(signature, tbs, padding.PKCS1v15(), hashes.SHA256())
-        elif algorithm_oid == OID_RSA_SHA384:
-            if not isinstance(public_key, rsa.RSAPublicKey):
-                return False, "RSA signature requires RSA public key"
-            public_key.verify(signature, tbs, padding.PKCS1v15(), hashes.SHA384())
         else:
             return False, f"unsupported signature algorithm OID: {algorithm_oid}"
         return True, None
@@ -298,6 +332,8 @@ def parse_smcs(data: bytes) -> dict[str, Any]:
         elif child_tag == b"\x71":
             cert_info = child_value
         elif child_tag == b"\x7f\x21":
+            if intermediate is not None:
+                raise ValueError("5FC122 includes more than one Intermediate CVC")
             intermediate = child_tlv
     cert = None
     if cert_der is not None:
@@ -319,7 +355,7 @@ def parse_smcs(data: bytes) -> dict[str, Any]:
         "certificate": cert,
         "certificate_der": cert_der,
         "cert_info": cert_info,
-        "intermediate_cvc": parse_cvc(intermediate, "intermediate_cvc") if intermediate else None,
+        "intermediate_cvc": parse_cvc(intermediate, "intermediate_cvc", intermediate=True) if intermediate else None,
         "intermediate_raw": intermediate,
         "length": len(data),
     }
@@ -521,9 +557,7 @@ def validate(args: argparse.Namespace) -> dict[str, Any]:
     secure_cvc = parse_cvc(load_blob(args.cvc), "secure_messaging_cvc")
     smcs = parse_smcs(load_blob(args.smcs)) if args.smcs else None
 
-    # The PD first tries the fast/direct case: CVC tag 42 directly selects a
-    # loaded trust anchor. If that fails, it can try the one-hop Intermediate CVC
-    # flow using 5FC122.
+    # Use 5FC122 only if the secure CVC's IIN does not select the loaded anchor.
     steps = []
     selected_anchor_iin = None
     result_ok = False

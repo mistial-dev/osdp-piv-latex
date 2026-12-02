@@ -60,11 +60,18 @@ The other timing cases model credential state and send no captured APDUs.
 The verifier checks fixed completion sequences, timestamps, and final state.
 
 `auto-status-word` splits a modeled credential failure status `6982` between
-two OSDP 3.0 multipart replies. The verifier checks the entire reassembled
+two Enhanced PIV multipart replies. The verifier checks the entire reassembled
 payload and rejects incomplete or invalid trailing status-word lengths.
 
 SPE retain-cache and Auto Execute flags are now `0x01` and `0x02`.
 PIV errors use consecutive assignments from `0x1020` through `0x1029`.
+
+The replay unit tests inject local keypad input and credential status for
+fresh PIN entry (Mode `0x01`) and attempt queries (Mode `0x06`). They verify
+the PIN stays off the OSDP link, the query submits no PIN data, duplicate polls
+do not make another card call, and conflicting Auto Execute requests are
+rejected before credential work. The injected callbacks operate on logical
+APDUs and do not establish credential SM or verify a fresh card response.
 
 ## Capture boundaries
 

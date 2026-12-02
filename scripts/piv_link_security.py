@@ -13,7 +13,34 @@ class ChannelRequired(ValueError):
     code = 0x0006
 
 
+def osdp22_protected_frame_size(data_length: int, *, crc: bool = True) -> int:
+    """Count SOM through trailer for an authenticated OSDP 2.2 frame.
+
+    For SCS_17/18, data_length excludes the command/reply byte and includes
+    any multipart headers. SCS_15/16 have no data block.
+    """
+    if data_length < 0:
+        raise ValueError("negative data length")
+    overhead = 5 + 2 + 1 + 4 + (2 if crc else 1)
+    if data_length == 0:
+        return overhead
+    return overhead + 16 * (1 + data_length // 16)
+
+
+def osdp22_multipart_fragment_limit(
+    receive_limit: int, *, crc: bool = True, extra_prefix: int = 0,
+) -> int:
+    """Return the maximum fragment size, including any extra encrypted prefix."""
+    if receive_limit < 0 or extra_prefix < 0:
+        raise ValueError("negative receive limit or encrypted prefix length")
+    frame_limit = min(receive_limit, 1440)
+    room = frame_limit - osdp22_protected_frame_size(0, crc=crc)
+    # Remove the multipart fields and mandatory padding marker.
+    return max(0, 16 * (room // 16) - 6 - 1 - extra_prefix)
+
+
 def protected_operation(command: int, model: int = 1, object_id: bytes = b"") -> bool:
+    """Identify operations with biometric/TPK-specific data handling requirements."""
     if command in (0xAC, 0xAB, 0x87):  # LOADTPK, BIOMATCH, BIOMATCHR
         return True
     if command not in (0xA3, 0x80):  # GETDATA / its data reply, with request context
@@ -29,9 +56,15 @@ class Channel:
     deployment_keys: bool = False
 
     def require(self, protected_message: bool) -> None:
-        if (self.session is None or self.version != "3.0"
+        """Check session eligibility and a decision supplied by the OSDP transport.
+
+        The caller passes True only if the base transport accepted the
+        message as authenticated in this session and any application data
+        was encrypted. An authenticated empty poll can pass.
+        """
+        if (self.session is None or self.version not in {"2.2", "3.0"}
                 or not self.deployment_keys or not protected_message):
-            raise ChannelRequired("Secure Channel 3.0 with deployment-specific keys required")
+            raise ChannelRequired("OSDP 2.2 or 3.0 Secure Channel with deployment-specific keys required")
 
 
 @dataclass

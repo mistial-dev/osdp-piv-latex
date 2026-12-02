@@ -32,8 +32,10 @@ trap 'rm -rf "$scratch_dir"' EXIT
 mkdir -p "$redline_dir" "$scratch_dir/base"
 git archive "$base_commit" | tar -x -C "$scratch_dir/base"
 
-# Show the current change history once; diffing its list structure duplicates dates.
-cp sections/00-changelog.tex "$scratch_dir/base/sections/00-changelog.tex"
+# Include change-history edits by default; callers can request a clean changelog.
+if [[ "${REDLINE_CHANGELOG:-1}" == "0" ]]; then
+  cp sections/00-changelog.tex "$scratch_dir/base/sections/00-changelog.tex"
+fi
 
 (
   cd "$scratch_dir/base"
@@ -54,8 +56,11 @@ python3 scripts/expand_redline_rows.py "$redline_dir/base.tex" "$redline_dir/cur
 python3 scripts/expand_redline_rows.py --clean-column-specs \
   "$redline_dir/osdp-piv-proposal-redline.tex"
 
-# Permit line breaks where adjacent deleted and added identifiers fill a cell.
-perl -0pi -e 's/\\DIFdelend \\DIFaddbegin/\\DIFdelend \\allowbreak\\DIFaddbegin/g; s@/\\DIFdelbegin@/\\allowbreak\\DIFdelbegin@g' \
+# Break up crowded change markup and keep the long challenge label inside the margin.
+perl -0pi \
+  -e 's/\\DIFdelend \\DIFaddbegin/\\DIFdelend \\allowbreak\\DIFaddbegin/g;' \
+  -e 's@/\\DIFdelbegin@/\\allowbreak\\DIFdelbegin@g;' \
+  -e 's/(label \})(?=\\code\{OSDP-PIV-AUTO-CHALLENGE-v2\})/$1\\linebreak/g;' \
   "$redline_dir/osdp-piv-proposal-redline.tex"
 
 perl -0pi -e \

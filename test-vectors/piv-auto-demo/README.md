@@ -39,10 +39,12 @@ All PKCS#12 files use an empty password, matching the card-builder `passcode=` c
 
 ## Run From Repository Root
 
+Use only synthetic keys. The report and generated payload contain the supplied key.
+
 ```bash
 python3 scripts/simulate_piv_auto.py \
   --all-profiles \
-  --sc2-session-keys 00112233445566778899AABBCCDDEEFF102132435465768798A9BACBDCEDFE0FFFEEDDCCBBAA99887766554433221100 \
+  --challenge-derivation-key 00112233445566778899AABBCCDDEEFF102132435465768798A9BACBDCEDFE0F \
   --output test-vectors/piv-auto-demo/generated/piv-auto-simulation-report.json
 ```
 

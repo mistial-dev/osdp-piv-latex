@@ -29,14 +29,17 @@ has not been captured from an OSDP implementation.
    Any intermediate CVC must satisfy the proposal's signature and linkage
    checks. An IIN match alone does not establish trust.
 5. After validation, the ACU loads the signer's public key and certificate-
-   derived IIN with `PIVVCILOADTA`. The ACU waits for successful completion.
-6. The ACU reapplies the same `PIVMODE` configuration. This starts a new Auto
-   attempt and clears the previous PIN and SM state. The PD establishes SM,
-   then reports Result `0x05`, Detail `0x01` (pairing code required).
-7. The ACU sends `PIVXMITPAIRING` and waits for `CARDSTATUSR` security status
-   `0x01` (SM and VCI established).
-8. The ACU sends `PIVSPE` Mode `0x01`, with Auto Execute clear, to collect
-   and verify the PIN. The ACU waits for `PIVSPER` success.
+   derived IIN with `PIVVCILOADTA`. The ACU waits for the polled inventory to
+   confirm the load.
+6. The ACU reapplies the application and interface settings in `PIVMODE` with
+   a fresh Series and Challenge Derivation Key. This starts a new Auto attempt
+   and clears the previous PIN and SM state. The PD establishes SM, then
+   reports Result `0x05`, Detail `0x01` (pairing code required).
+7. The ACU sends `PIVXMITPAIRING` with the Presentation Identifier from that
+   `PIVSTATUS`. It waits for `CARDSTATUSR` with the same identifier and security
+   status `0x01` (SM and VCI established).
+8. The ACU sends `PIVSPE` Mode `0x01` with the same identifier and Auto Execute
+   clear to collect and verify the PIN. The ACU waits for `PIVSPER` success.
 9. The ACU reads the `0x9A` certificate using `PIVGETDATA` object `0x5FC105`,
    then sends a fresh `CRAUTH` challenge for key `0x9A`. The ACU validates
    the certificate and challenge response before deciding access.

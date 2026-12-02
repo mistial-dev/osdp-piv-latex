@@ -24,7 +24,7 @@
         {
           "time_seconds": 0,
           "request": "53 01 08 00 06 60 D8 66",
-          "reply": "53 81 2A 00 06 85 01 01 02 01 B6 10 37 92 27 0F BD 08 B6 10 37 92 27 0F BD 08 48 00 0B A0 00 00 03 08 00 00 10 00 01 00 98 79",
+          "reply": "53 81 2E 00 06 85 01 01 00 00 00 01 02 01 B6 10 37 92 27 0F BD 08 B6 10 37 92 27 0F BD 08 48 00 0B A0 00 00 03 08 00 00 10 00 01 00 12 3A",
           "notes": "Return the completed card-status query."
         }
       ],
@@ -92,19 +92,19 @@
         {
           "time_seconds": 0,
           "request": "53 01 08 00 06 60 D8 66",
-          "reply": "53 81 2A 00 06 85 01 02 02 01 B6 10 37 92 27 0F BD 08 B6 10 37 92 27 0F BD 08 48 00 0B A0 00 00 03 08 00 00 10 00 01 00 DD FF",
+          "reply": "53 81 2E 00 06 85 01 01 00 00 00 02 02 01 B6 10 37 92 27 0F BD 08 B6 10 37 92 27 0F BD 08 48 00 0B A0 00 00 03 08 00 00 10 00 01 00 57 BC",
           "notes": "Return the completed card-status query."
         },
         {
           "time_seconds": 0,
-          "request": "53 01 10 00 07 AD 30 30 30 30 30 30 30 32 AE E4",
+          "request": "53 01 14 00 07 AD 01 00 00 00 30 30 30 30 30 30 30 32 44 2A",
           "reply": "53 81 08 00 07 40 5B 53",
           "notes": "Submit the captured pairing code."
         },
         {
           "time_seconds": 0,
           "request": "53 01 08 00 05 60 8B 33",
-          "reply": "53 81 2A 00 05 85 01 02 01 01 B6 10 37 92 27 0F BD 08 B6 10 37 92 27 0F BD 08 48 00 0B A0 00 00 03 08 00 00 10 00 01 00 D4 6F",
+          "reply": "53 81 2E 00 05 85 01 01 00 00 00 02 01 01 B6 10 37 92 27 0F BD 08 B6 10 37 92 27 0F BD 08 48 00 0B A0 00 00 03 08 00 00 10 00 01 00 50 74",
           "notes": "Pairing completes; SM and VCI are available."
         }
       ],
@@ -165,7 +165,7 @@
       "exchanges": [
         {
           "time_seconds": 0,
-          "request": "53 01 0E 00 05 AA 04 00 00 00 3C 00 FE 9F",
+          "request": "53 01 12 00 05 AA 00 00 00 00 04 00 00 00 3C 00 18 F5",
           "reply": "53 81 08 00 05 40 39 35",
           "notes": "Collect a PIN locally; cache for 0x003C seconds."
         },
@@ -184,24 +184,24 @@
         {
           "time_seconds": 0,
           "request": "53 01 08 00 05 60 8B 33",
-          "reply": "53 81 2A 00 05 85 01 02 02 01 B6 10 37 92 27 0F BD 08 B6 10 37 92 27 0F BD 08 48 00 0B A0 00 00 03 08 00 00 10 00 01 00 1E 84",
+          "reply": "53 81 2E 00 05 85 01 01 00 00 00 02 02 01 B6 10 37 92 27 0F BD 08 B6 10 37 92 27 0F BD 08 48 00 0B A0 00 00 03 08 00 00 10 00 01 00 9A 9F",
           "notes": "Return the completed card-status query."
         },
         {
           "time_seconds": 0,
-          "request": "53 01 10 00 06 AD 30 30 30 30 30 30 30 32 EB 8B",
+          "request": "53 01 14 00 06 AD 01 00 00 00 30 30 30 30 30 30 30 32 25 51",
           "reply": "53 81 08 00 06 40 6A 60",
           "notes": "Submit the captured pairing code."
         },
         {
           "time_seconds": 0,
           "request": "53 01 08 00 07 60 E9 55",
-          "reply": "53 81 2A 00 07 85 01 02 01 01 B6 10 37 92 27 0F BD 08 B6 10 37 92 27 0F BD 08 48 00 0B A0 00 00 03 08 00 00 10 00 01 00 56 3D",
+          "reply": "53 81 2E 00 07 85 01 01 00 00 00 02 01 01 B6 10 37 92 27 0F BD 08 B6 10 37 92 27 0F BD 08 48 00 0B A0 00 00 03 08 00 00 10 00 01 00 39 B9",
           "notes": "Pairing completes; SM and VCI are available."
         },
         {
           "time_seconds": 0,
-          "request": "53 01 0E 00 05 AA 02 00 00 00 00 00 E7 52",
+          "request": "53 01 12 00 05 AA 01 00 00 00 02 00 00 00 00 00 44 57",
           "reply": "53 81 08 00 05 40 39 35",
           "notes": "Verify the cached PIN over established VCI."
         },
@@ -342,7 +342,7 @@
         {
           "time_seconds": 0,
           "request": "53 01 08 00 05 60 8B 33",
-          "reply": "53 81 45 00 05 89 37 00 00 00 37 00 05 01 01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9A 07 00 00 FF 09",
+          "reply": "53 81 52 00 05 89 44 00 00 00 44 00 05 01 01 01 00 00 00 01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9A 07 00 00 00 00 00 00 00 00 00 00 10 73",
           "notes": "Terminal PIV Auto result for the modeled preparation outcome."
         },
         {
@@ -361,7 +361,7 @@
         {
           "time_seconds": 0,
           "request": "53 01 08 00 05 60 8B 33",
-          "reply": "53 81 45 00 05 89 37 00 00 00 37 00 02 01 01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9A 07 00 00 74 F2",
+          "reply": "53 81 52 00 05 89 44 00 00 00 44 00 02 01 01 01 00 00 00 01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9A 07 00 00 00 00 00 00 00 00 00 00 D5 D7",
           "notes": "Terminal PIV Auto result for the modeled preparation outcome."
         },
         {
@@ -380,7 +380,7 @@
         {
           "time_seconds": 0,
           "request": "53 01 08 00 05 60 8B 33",
-          "reply": "53 81 45 00 05 89 37 00 00 00 37 00 02 03 01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9E 07 00 00 6A 10",
+          "reply": "53 81 52 00 05 89 44 00 00 00 44 00 02 03 01 01 00 00 00 01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9E 07 00 00 00 00 00 00 00 00 00 00 91 F6",
           "notes": "Terminal PIV Auto result for the modeled preparation outcome."
         },
         {
@@ -399,7 +399,7 @@
         {
           "time_seconds": 0,
           "request": "53 01 08 00 05 60 8B 33",
-          "reply": "53 81 45 00 05 89 37 00 00 00 37 00 02 04 01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9E 07 00 00 3C F5",
+          "reply": "53 81 52 00 05 89 44 00 00 00 44 00 02 04 01 01 00 00 00 01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9E 07 00 00 00 00 00 00 00 00 00 00 69 95",
           "notes": "Terminal PIV Auto result for the modeled preparation outcome."
         },
         {
@@ -420,7 +420,7 @@
         {
           "time_seconds": 0,
           "request": "53 01 08 00 05 60 8B 33",
-          "reply": "53 81 45 00 05 89 37 00 00 00 37 00 02 01 01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9A 07 00 00 74 F2",
+          "reply": "53 81 52 00 05 89 44 00 00 00 44 00 02 01 01 01 00 00 00 01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9A 07 00 00 00 00 00 00 00 00 00 00 D5 D7",
           "notes": "PIV Auto terminates: trust store empty."
         },
         {
@@ -459,7 +459,7 @@
         {
           "time_seconds": 0,
           "request": "53 01 08 00 05 60 8B 33",
-          "reply": "53 81 45 00 05 89 37 00 00 00 37 00 02 04 01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9A 07 00 00 CD 3F",
+          "reply": "53 81 52 00 05 89 44 00 00 00 44 00 02 04 01 01 00 00 00 01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9A 07 00 00 00 00 00 00 00 00 00 00 BD 98",
           "notes": "PIV Auto terminates: cryptogram invalid."
         },
         {
@@ -505,7 +505,7 @@
       "exchanges": [
         {
           "time_seconds": 0,
-          "request": "53 01 0E 00 05 AA 04 00 00 00 0A 00 CD 30",
+          "request": "53 01 12 00 05 AA 00 00 00 00 04 00 00 00 0A 00 2B 5A",
           "reply": "53 81 08 00 05 40 39 35",
           "notes": "Acquire a PIN; Cache Validity is 0x000A seconds."
         },
@@ -523,13 +523,13 @@
         },
         {
           "time_seconds": 10,
-          "request": "53 01 0E 00 05 AA 00 00 00 00 00 00 A7 D9",
+          "request": "53 01 12 00 05 AA 00 00 00 00 00 00 00 00 00 00 41 B3",
           "reply": "53 81 09 00 05 86 00 55 49",
           "notes": "Report empty cache and no PIN verification."
         },
         {
           "time_seconds": 10,
-          "request": "53 01 0E 00 06 AA 03 00 00 00 00 00 32 DF",
+          "request": "53 01 12 00 06 AA 01 00 00 00 03 00 00 00 00 00 7B 17",
           "reply": "53 81 08 00 06 40 6A 60",
           "notes": "Request verification using the expired cache."
         },
@@ -564,7 +564,7 @@
       "exchanges": [
         {
           "time_seconds": 0,
-          "request": "53 01 0E 00 05 AA 04 00 00 00 0A 00 CD 30",
+          "request": "53 01 12 00 05 AA 00 00 00 00 04 00 00 00 0A 00 2B 5A",
           "reply": "53 81 08 00 05 40 39 35",
           "notes": "Acquire a PIN; Cache Validity is 0x000A seconds."
         },
@@ -576,7 +576,7 @@
         },
         {
           "time_seconds": 0,
-          "request": "53 01 0E 00 07 AA 03 00 00 02 00 00 81 F6",
+          "request": "53 01 12 00 07 AA 00 00 00 00 03 00 00 02 00 00 2B 15",
           "reply": "53 81 08 00 07 40 5B 53",
           "notes": "Arm cached-PIN verification for credential presentation."
         },
@@ -617,7 +617,7 @@
       "exchanges": [
         {
           "time_seconds": 0,
-          "request": "53 01 0E 00 05 AA 04 00 00 00 0A 00 CD 30",
+          "request": "53 01 12 00 05 AA 00 00 00 00 04 00 00 00 0A 00 2B 5A",
           "reply": "53 81 08 00 05 40 39 35",
           "notes": "Acquire a PIN; Cache Validity is 0x000A seconds."
         },
@@ -629,7 +629,7 @@
         },
         {
           "time_seconds": 9,
-          "request": "53 01 0E 00 07 AA 03 00 00 00 00 00 E1 98",
+          "request": "53 01 12 00 07 AA 01 00 00 00 03 00 00 00 00 00 0E 14",
           "reply": "53 81 08 00 07 40 5B 53",
           "notes": "Accept verification at t=9, before the cache deadline."
         },
@@ -668,7 +668,7 @@
       "exchanges": [
         {
           "time_seconds": 0,
-          "request": "53 01 0E 00 05 AA 04 00 00 00 0A 00 CD 30",
+          "request": "53 01 12 00 05 AA 00 00 00 00 04 00 00 00 0A 00 2B 5A",
           "reply": "53 81 08 00 05 40 39 35",
           "notes": "Acquire a PIN; Cache Validity is 0x000A seconds."
         },
@@ -680,19 +680,19 @@
         },
         {
           "time_seconds": 0,
-          "request": "53 01 10 00 07 AD 30 30 30 30 30 30 30 32 AE E4",
+          "request": "53 01 14 00 07 AD 01 00 00 00 30 30 30 30 30 30 30 32 44 2A",
           "reply": "53 81 08 00 07 40 5B 53",
           "notes": "Supply the captured pairing code after SM preparation."
         },
         {
           "time_seconds": 0,
           "request": "53 01 08 00 05 60 8B 33",
-          "reply": "53 81 2A 00 05 85 01 02 01 01 B6 10 37 92 27 0F BD 08 B6 10 37 92 27 0F BD 08 48 00 0B A0 00 00 03 08 00 00 10 00 01 00 D4 6F",
+          "reply": "53 81 2E 00 05 85 01 01 00 00 00 02 01 01 B6 10 37 92 27 0F BD 08 B6 10 37 92 27 0F BD 08 48 00 0B A0 00 00 03 08 00 00 10 00 01 00 50 74",
           "notes": "SM and VCI are available."
         },
         {
           "time_seconds": 9,
-          "request": "53 01 0E 00 06 AA 02 00 00 00 00 00 92 9A",
+          "request": "53 01 12 00 06 AA 01 00 00 00 02 00 00 00 00 00 DB 52",
           "reply": "53 81 08 00 06 40 6A 60",
           "notes": "Accept verification at t=9, before the cache deadline."
         },
@@ -704,7 +704,7 @@
         },
         {
           "time_seconds": 10,
-          "request": "53 01 0E 00 05 AA 00 00 00 00 00 00 A7 D9",
+          "request": "53 01 12 00 05 AA 00 00 00 00 00 00 00 00 00 00 41 B3",
           "reply": "53 81 09 00 05 86 02 17 69",
           "notes": "Empty cache; credential PIN verified."
         }
@@ -856,7 +856,7 @@
       "exchanges": [
         {
           "time_seconds": 0,
-          "request": "53 01 0E 00 05 AA 04 00 00 00 0A 00 CD 30",
+          "request": "53 01 12 00 05 AA 00 00 00 00 04 00 00 00 0A 00 2B 5A",
           "reply": "53 81 08 00 05 40 39 35",
           "notes": "Acquire a PIN; Cache Validity is 0x000A seconds."
         },
@@ -868,7 +868,7 @@
         },
         {
           "time_seconds": 1,
-          "request": "53 01 0E 00 07 AA 03 00 00 00 00 00 E1 98",
+          "request": "53 01 12 00 07 AA 01 00 00 00 03 00 00 00 00 00 0E 14",
           "reply": "53 81 08 00 07 40 5B 53",
           "notes": "Explicit contact verification using the same cached PIN."
         },
@@ -880,7 +880,7 @@
         },
         {
           "time_seconds": 2,
-          "request": "53 01 0E 00 06 AA 03 00 00 00 00 00 32 DF",
+          "request": "53 01 12 00 06 AA 01 00 00 00 03 00 00 00 00 00 7B 17",
           "reply": "53 81 08 00 06 40 6A 60",
           "notes": "Explicit contact verification using the same cached PIN."
         },
@@ -892,7 +892,7 @@
         },
         {
           "time_seconds": 10,
-          "request": "53 01 0E 00 05 AA 00 00 00 00 00 00 A7 D9",
+          "request": "53 01 12 00 05 AA 00 00 00 00 00 00 00 00 00 00 41 B3",
           "reply": "53 81 09 00 05 86 02 17 69",
           "notes": "Cache expired; credential PIN verification remains valid."
         }
@@ -912,13 +912,13 @@
         {
           "time_seconds": 0,
           "request": "53 01 08 00 05 60 8B 33",
-          "reply": "53 81 46 00 05 89 39 00 00 00 38 00 06 00 01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9A 07 00 00 69 E4 69",
+          "reply": "53 81 53 00 05 89 46 00 00 00 45 00 06 00 01 01 00 00 00 01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9A 07 00 00 00 00 00 00 00 00 00 00 69 FD 9D",
           "notes": "PIV Auto credential rejection; SW1/SW2 cross the fragment boundary."
         },
         {
           "time_seconds": 0,
           "request": "53 01 08 00 06 60 D8 66",
-          "reply": "53 81 0F 00 06 89 39 00 38 00 01 00 82 9D EB",
+          "reply": "53 81 0F 00 06 89 46 00 45 00 01 00 82 E9 D9",
           "notes": "PIV Auto credential rejection; SW1/SW2 cross the fragment boundary."
         }
       ],
@@ -930,7 +930,7 @@
       "exchanges": [
         {
           "time_seconds": 0,
-          "request": "53 01 0E 00 05 AA 02 00 00 00 00 00 E7 52",
+          "request": "53 01 12 00 05 AA 01 00 00 00 02 00 00 00 00 00 44 57",
           "reply": "53 81 08 00 05 40 39 35",
           "notes": "Verify a cached PIN over an established VCI; initial state is modeled."
         },
@@ -942,7 +942,7 @@
         },
         {
           "time_seconds": 0,
-          "request": "53 01 0E 00 07 AA 00 00 00 00 00 00 01 56",
+          "request": "53 01 12 00 07 AA 00 00 00 00 00 00 00 00 00 00 AB B5",
           "reply": "53 81 09 00 07 86 00 35 27",
           "notes": "Cache erased and PIN-verification state cleared after PIN mismatch."
         },
@@ -955,7 +955,7 @@
         {
           "time_seconds": 0,
           "request": "53 01 08 00 06 60 D8 66",
-          "reply": "53 81 2A 00 06 85 01 02 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 FF FF 0B A0 00 00 03 08 00 00 10 00 01 00 A9 03",
+          "reply": "53 81 2E 00 06 85 01 01 00 00 00 02 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 FF FF 0B A0 00 00 03 08 00 00 10 00 01 00 23 40",
           "notes": "SM and VCI remain established."
         }
       ],

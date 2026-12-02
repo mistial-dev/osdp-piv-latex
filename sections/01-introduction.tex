@@ -1,8 +1,10 @@
 \section{Introduction}
 
-This document captures proposed enhancements to the SIA Open Supervised Device Protocol (OSDP) needed to carry FICAM-compliant Personal Identity Verification (PIV) workflows. The material consolidates draft content, reviewer comments, and interoperability feedback collected during the 2025 working sessions and re-expresses it as normative guidance for command authors and device implementers.
-
-The chapters that follow highlight changes required for existing OSDP~2.2 commands, introduce new transactions where no equivalent existed, and provide supplemental examples that reflect current federal credentialing practices. Wherever the proposal diverges from the baseline specification, the text records both the behavioral requirements and the error handling expectations so that access control units (ACUs) and peripheral devices (PDs) can adopt the profile without relying on vendor extensions.
+Enhanced PIV extends the SIA Open Supervised Device Protocol (OSDP)~2.2 and~3.0
+to support Personal Identity Verification (PIV) and Transportation Worker
+Identification Credential (TWIC) operations. It defines how access control
+units (ACUs) and peripheral devices (PDs) select a credential application,
+exchange card data, and perform authentication and biometric verification.
 
 The key words \textbf{SHALL}, \textbf{SHALL NOT}, \textbf{SHOULD},
 \textbf{SHOULD NOT}, and \textbf{MAY} are interpreted as described in RFC~2119
@@ -13,8 +15,70 @@ hexadecimal with the prefix \code{0x}. Packet and APDU dumps use hexadecimal
 byte pairs without repeated prefixes. Standard names, bit positions, and
 elapsed-time annotations retain their usual notation.
 
-OSDP~3.0 introduces a new PIVGETDATA request format at command code
-\code{0xA3}. PDs support the new format and may also accept the OSDP~2.2
-format; the command data length distinguishes the two. OSDP~3.0 ACUs use
-the new format with PDs that support it. The revised CRAUTH and PIVGETDATA
-transactions return data on success and one terminal PIVERROR on failure.
+An ACU uses the procedure in Subsection~\ref{sec:piv-discovery} to discover
+Enhanced PIV and enable it for an addressed PD. Before enablement, the PD uses
+the command and reply formats of its base OSDP version.
+
+\subsection{OSDP Secure Channel requirements}\label{sec:osdp-secure-channel}
+
+Before Enhanced PIV discovery, enablement, or operation, the ACU and PD
+\textbf{SHALL} establish an active Secure Channel compliant with OSDP~2.2
+or OSDP~3.0 using deployment-specific key material. Factory or default keys,
+including the OSDP~2.2 default installation key (SCBK-D), do not satisfy this
+requirement. Session establishment follows the base OSDP version.
+
+Each command, reply, fragment, and poll involved in an Enhanced PIV operation
+\textbf{SHALL} be authenticated within that operation's session. Messages
+carrying Enhanced PIV application data also \textbf{SHALL} be encrypted.
+For OSDP~2.2, Annex~D defines the encrypted and authenticated forms as
+\code{SCS_17} for commands and \code{SCS_18} for replies. The authenticated
+forms \code{SCS_15} and \code{SCS_16} suffice for messages without application
+data, such as an empty POLL and ACK. For OSDP~3.0, use the corresponding
+protection under that version. Fragment sizes account for the base version's
+receive-buffer limits and actual protected-frame overhead.
+
+\paragraph{Protected frame and reassembly limits}\label{sec:protected-frame-limits}
+On OSDP~2.2, Function Code~10 limits the complete frame sent to the PD.
+\texttt{osdp\_ACURXSIZE} supplies the corresponding limit for replies to
+the ACU. Enhanced PIV peers \textbf{SHALL} exchange these limits before
+starting an Enhanced PIV multipart transfer and also respect the base
+protocol packet limit of 1,440 octets for an OSDP~2.2 frame
+(OSDP~2.2.2, Section~5.9, Table~1).
+A frame size includes the bytes from SOM through
+the checksum or CRC, including the security block, command or reply
+byte, encrypted data with its padding, and MAC. Use the selected
+OSDP~3.0 transport's corresponding limits and overhead on that transport.
+For a two-byte security block and CRC, the OSDP~2.2 encrypted multipart
+frame length is \(14 + 16\left\lceil(7 + p + n)/16\right\rceil\) octets,
+where \(n\) is the fragment length and \(p\) is the number of other
+encrypted octets outside the multipart fields and fragment. The seven octets
+account for the multipart fields and mandatory padding marker. With a checksum,
+the fixed overhead is 13 octets. Status Type~\code{0x02} uses \(p=1\)
+(Subsection~\ref{sec:sm-diagnostics}); the ordinary multipart layout uses
+\(p=0\). For a 128-octet limit and CRC, these layouts allow 104 and 105
+fragment octets, respectively.
+
+An Enhanced PIV PD \textbf{SHALL} advertise Function Code~11 as a bound on
+the complete logical data it can reassemble for any supported incoming
+Enhanced PIV multipart command, measured as \emph{MpSizeTotal}. Its advertised
+value \textbf{SHALL NOT} exceed the smallest reassembly capacity among those
+commands. Command-specific semantic length limits still apply. The ACU
+\textbf{SHALL NOT} send a logical command exceeding the advertised bound.
+Function Code~11 does not describe the ACU's reassembly capacity. The ACU
+\textbf{SHALL} support reassembly through the maximum logical reply length
+defined for each Enhanced PIV operation it initiates.
+
+Base-version link-control exceptions remain applicable. For example, an OSDP~2.2
+unprotected \texttt{osdp\_BUSY} can request a retry under the base protocol.
+It \textbf{SHALL NOT} acknowledge, complete, or advance an Enhanced PIV operation.
+
+The PD \textbf{SHALL} reject attempts to bypass these requirements before
+processing Enhanced PIV data. It \textbf{SHALL} cancel pending Enhanced PIV
+operations when the session ends or is replaced and discard their pending
+replies and cached retransmissions. The ACU \textbf{SHALL} discard partial
+results and follow the command's recovery rules before initiating a fresh
+protected request. A channel
+precondition error uses PIVERROR \code{0x0006} only when the error can be sent
+with the required protection. Otherwise the endpoints \textbf{SHALL} follow
+base OSDP Secure Channel failure handling without exchanging an Enhanced PIV
+reply or credential data.

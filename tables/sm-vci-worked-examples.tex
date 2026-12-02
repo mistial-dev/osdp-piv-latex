@@ -10,10 +10,10 @@ Credential exchanges come from the contact card01 capture. The complete replay r
 {|L{0.30\SimpleUsableWidth}|L{0.32\SimpleUsableWidth}|L{0.38\SimpleUsableWidth}|}
 {\TableHeaderCell{Field} & \TableHeaderCell{Value} & \TableHeaderCell{Notes}}
 Status Type & \code{0x01} & Standard credential status. \\\hline
-Credential Security Status & \code{0x02} & SM established without VCI. \\\hline
-SM Trust Anchor ID & \code{0x01} & Loaded anchor used to validate SM. \\\hline
-SM CVC IIN & \code{0xB6103792270FBD08} & Issuer named by the credential's SM CVC. \\\hline
-SM Anchor IIN & \code{0xB6103792270FBD08} & Same issuer: direct trust path. \\\hline
+Credential Security Status & \code{0x00} & SM established without VCI. \\\hline
+SM Trust Anchor ID & \code{0x00} & Loaded anchor used to validate SM. \\\hline
+SM CVC IIN & \code{0x00010201B6103792} & Issuer named by the credential's SM CVC. \\\hline
+SM Anchor IIN & \code{0x270FBD08B6103792} & Same issuer: direct trust path. \\\hline
 \end{SimpleTable}
 \begingroup\small
 \begin{SimpleTable}{OSDP command and reply exchange}{3}
@@ -22,7 +22,7 @@ SM Anchor IIN & \code{0xB6103792270FBD08} & Same issuer: direct trust path. \\\h
 ACU\newline \texttt{CARDSTATUS} & \texttt{53 01 09 00 05 A9 01 8C 9B} & Read current state after automatic credential preparation. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 05 40 39 35} & Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 06 60 D8 66} & Poll for completion. \\\hline
-PD\newline \texttt{CARDSTATUSR} & \texttt{53 81 2A 00 06 85 01 01 02 01 B6 10}\newline \texttt{37 92 27 0F BD 08 B6 10 37 92 27 0F}\newline \texttt{BD 08 48 00 0B A0 00 00 03 08 00 00}\newline \texttt{10 00 01 00 98 79} & Status 0x02: SM established without VCI. \\\hline
+PD\newline \texttt{CARDSTATUSR} & \texttt{53 81 2E 00 06 85 01 01 00 00 00 01}\newline \texttt{02 01 B6 10 37 92 27 0F BD 08 B6 10}\newline \texttt{37 92 27 0F BD 08 48 00 0B A0 00 00}\newline \texttt{03 08 00 00 10 00 01 00 12 3A} & Presentation 0x00000001; security status 0x02: SM established without VCI. \\\hline
 \end{SimpleTable}
 \endgroup
 
@@ -37,19 +37,19 @@ Credential exchanges come from the contactless card01 capture. The complete repl
 \begin{SimpleTable}{OSDP command and reply exchange}{3}
 {|L{0.20\SimpleUsableWidth}|L{0.50\SimpleUsableWidth}|L{0.30\SimpleUsableWidth}|}
 {\TableHeaderCell{Message} & \TableHeaderCell{Packet bytes (hex)} & \TableHeaderCell{Notes}}
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 05 AA 04 00 00 00 3C 00}\newline \texttt{FE 9F} & Collect a PIN locally; cache for 0x003C seconds. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 05 AA 00 00 00 00 04 00}\newline \texttt{00 00 3C 00 18 F5} & Collect a PIN locally; cache for 0x003C seconds. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 05 40 39 35} & Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 06 60 D8 66} & Poll for completion. \\\hline
 PD\newline \texttt{PIVSPER} & \texttt{53 81 09 00 06 86 00 05 10} & Result 0x00: requested PIN operation completed. \\\hline
 ACU\newline \texttt{CARDSTATUS} & \texttt{53 01 09 00 07 A9 01 EC F5} & Read current state after automatic credential preparation. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 07 40 5B 53} & Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 05 60 8B 33} & Poll for completion. \\\hline
-PD\newline \texttt{CARDSTATUSR} & \texttt{53 81 2A 00 05 85 01 02 02 01 B6 10}\newline \texttt{37 92 27 0F BD 08 B6 10 37 92 27 0F}\newline \texttt{BD 08 48 00 0B A0 00 00 03 08 00 00}\newline \texttt{10 00 01 00 1E 84} & Status 0x02: SM established without VCI. \\\hline
-ACU\newline \texttt{PIVXMITPAIRING} & \texttt{53 01 10 00 06 AD 30 30 30 30 30 30}\newline \texttt{30 32 EB 8B} & Submit the captured pairing code. \\\hline
+PD\newline \texttt{CARDSTATUSR} & \texttt{53 81 2E 00 05 85 01 01 00 00 00 02}\newline \texttt{02 01 B6 10 37 92 27 0F BD 08 B6 10}\newline \texttt{37 92 27 0F BD 08 48 00 0B A0 00 00}\newline \texttt{03 08 00 00 10 00 01 00 9A 9F} & Presentation 0x00000001; security status 0x02: SM established without VCI. \\\hline
+ACU\newline \texttt{PIVXMITPAIRING} & \texttt{53 01 14 00 06 AD 01 00 00 00 30 30}\newline \texttt{30 30 30 30 30 32 25 51} & Submit the captured pairing code. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 06 40 6A 60} & Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 07 60 E9 55} & Poll for completion. \\\hline
-PD\newline \texttt{CARDSTATUSR} & \texttt{53 81 2A 00 07 85 01 02 01 01 B6 10}\newline \texttt{37 92 27 0F BD 08 B6 10 37 92 27 0F}\newline \texttt{BD 08 48 00 0B A0 00 00 03 08 00 00}\newline \texttt{10 00 01 00 56 3D} & Status 0x01: SM and VCI established. \\\hline
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 05 AA 02 00 00 00 00 00}\newline \texttt{E7 52} & Verify the cached PIN over established VCI. \\\hline
+PD\newline \texttt{CARDSTATUSR} & \texttt{53 81 2E 00 07 85 01 01 00 00 00 02}\newline \texttt{01 01 B6 10 37 92 27 0F BD 08 B6 10}\newline \texttt{37 92 27 0F BD 08 48 00 0B A0 00 00}\newline \texttt{03 08 00 00 10 00 01 00 39 B9} & Presentation 0x00000001; security status 0x01: SM and VCI established. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 05 AA 01 00 00 00 02 00}\newline \texttt{00 00 00 00 44 57} & Verify the cached PIN over established VCI. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 05 40 39 35} & Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 06 60 D8 66} & Poll for completion. \\\hline
 PD\newline \texttt{PIVSPER} & \texttt{53 81 09 00 06 86 00 05 10} & Result 0x00: requested PIN operation completed. \\\hline
@@ -67,7 +67,7 @@ Example ID: \texttt{auto-pairing-required}.
 {|L{0.20\SimpleUsableWidth}|L{0.50\SimpleUsableWidth}|L{0.30\SimpleUsableWidth}|}
 {\TableHeaderCell{Message} & \TableHeaderCell{Packet bytes (hex)} & \TableHeaderCell{Notes}}
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 05 60 8B 33} & Poll for completion. \\\hline
-PD\newline \texttt{PIVSTATUS} & \texttt{53 81 45 00 05 89 37 00 00 00 37 00}\newline \texttt{05 01 01 00 00 00 02 00 00 00 00 00}\newline \texttt{00 00 00 00 00 00 00 00 00 00 00 00}\newline \texttt{00 00 00 00 00 00 00 00 00 00 00 00}\newline \texttt{00 00 00 00 00 00 00 00 00 00 00 00}\newline \texttt{00 00 00 9A 07 00 00 FF 09} & Result 0x05, Detail 0x01: pairing code required. \\\hline
+PD\newline \texttt{PIVSTATUS} & \texttt{53 81 52 00 05 89 44 00 00 00 44 00}\newline \texttt{05 01 01 01 00 00 00 01 00 00 00 02}\newline \texttt{00 00 00 00 00 00 00 00 00 00 00 00}\newline \texttt{00 00 00 00 00 00 00 00 00 00 00 00}\newline \texttt{00 00 00 00 00 00 00 00 00 00 00 00}\newline \texttt{00 00 00 00 00 00 00 00 9A 07 00 00}\newline \texttt{00 00 00 00 00 00 00 00 10 73} & Result 0x05, Detail 0x01: pairing code required. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 06 60 D8 66} & Poll for completion. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 06 40 6A 60} & No completion pending. \\\hline
 \end{SimpleTable}
@@ -105,15 +105,15 @@ Example ID: \texttt{pin-expiration-idle}.
 \begin{SimpleTable}{OSDP command and reply exchange}{3}
 {|L{0.20\SimpleUsableWidth}|L{0.50\SimpleUsableWidth}|L{0.30\SimpleUsableWidth}|}
 {\TableHeaderCell{Message} & \TableHeaderCell{Packet bytes (hex)} & \TableHeaderCell{Notes}}
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 05 AA 04 00 00 00 0A 00}\newline \texttt{CD 30} & t=0 s. Acquire a PIN; Cache Validity is 0x000A seconds. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 05 AA 00 00 00 00 04 00}\newline \texttt{00 00 0A 00 2B 5A} & t=0 s. Acquire a PIN; Cache Validity is 0x000A seconds. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 05 40 39 35} & t=0 s. Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 06 60 D8 66} & t=0 s. Poll for completion. \\\hline
 PD\newline \texttt{PIVSPER} & \texttt{53 81 09 00 06 86 00 05 10} & t=0 s. Result 0x00: requested PIN operation completed. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 07 60 E9 55} & t=10 s. Poll for completion. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 07 40 5B 53} & t=10 s. No completion pending. \\\hline
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 05 AA 00 00 00 00 00 00}\newline \texttt{A7 D9} & t=10 s. Report empty cache and no PIN verification. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 05 AA 00 00 00 00 00 00}\newline \texttt{00 00 00 00 41 B3} & t=10 s. Report empty cache and no PIN verification. \\\hline
 PD\newline \texttt{PIVSPER} & \texttt{53 81 09 00 05 86 00 55 49} & t=10 s. Cache empty; credential PIN verification absent. \\\hline
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 06 AA 03 00 00 00 00 00}\newline \texttt{32 DF} & t=10 s. Request verification using the expired cache. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 06 AA 01 00 00 00 03 00}\newline \texttt{00 00 00 00 7B 17} & t=10 s. Request verification using the expired cache. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 06 40 6A 60} & t=10 s. Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 07 60 E9 55} & t=10 s. Poll for completion. \\\hline
 PD\newline \texttt{PIVSPER} & \texttt{53 81 09 00 07 86 0A 7F 86} & t=10 s. Result 0x0A: no cached PIN. \\\hline
@@ -130,11 +130,11 @@ Example ID: \texttt{pin-expiration-waiting}.
 \begin{SimpleTable}{OSDP command and reply exchange}{3}
 {|L{0.20\SimpleUsableWidth}|L{0.50\SimpleUsableWidth}|L{0.30\SimpleUsableWidth}|}
 {\TableHeaderCell{Message} & \TableHeaderCell{Packet bytes (hex)} & \TableHeaderCell{Notes}}
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 05 AA 04 00 00 00 0A 00}\newline \texttt{CD 30} & t=0 s. Acquire a PIN; Cache Validity is 0x000A seconds. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 05 AA 00 00 00 00 04 00}\newline \texttt{00 00 0A 00 2B 5A} & t=0 s. Acquire a PIN; Cache Validity is 0x000A seconds. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 05 40 39 35} & t=0 s. Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 06 60 D8 66} & t=0 s. Poll for completion. \\\hline
 PD\newline \texttt{PIVSPER} & \texttt{53 81 09 00 06 86 00 05 10} & t=0 s. Result 0x00: requested PIN operation completed. \\\hline
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 07 AA 03 00 00 02 00 00}\newline \texttt{81 F6} & t=0 s. Arm cached-PIN verification for credential presentation. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 07 AA 00 00 00 00 03 00}\newline \texttt{00 02 00 00 2B 15} & t=0 s. Arm cached-PIN verification for credential presentation. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 07 40 5B 53} & t=0 s. Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 05 60 8B 33} & t=0 s. Poll for completion. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 05 40 39 35} & t=0 s. No completion pending. \\\hline
@@ -153,11 +153,11 @@ Example ID: \texttt{pin-expiration-boundary}.
 \begin{SimpleTable}{OSDP command and reply exchange}{3}
 {|L{0.20\SimpleUsableWidth}|L{0.50\SimpleUsableWidth}|L{0.30\SimpleUsableWidth}|}
 {\TableHeaderCell{Message} & \TableHeaderCell{Packet bytes (hex)} & \TableHeaderCell{Notes}}
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 05 AA 04 00 00 00 0A 00}\newline \texttt{CD 30} & t=0 s. Acquire a PIN; Cache Validity is 0x000A seconds. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 05 AA 00 00 00 00 04 00}\newline \texttt{00 00 0A 00 2B 5A} & t=0 s. Acquire a PIN; Cache Validity is 0x000A seconds. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 05 40 39 35} & t=0 s. Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 06 60 D8 66} & t=0 s. Poll for completion. \\\hline
 PD\newline \texttt{PIVSPER} & \texttt{53 81 09 00 06 86 00 05 10} & t=0 s. Result 0x00: requested PIN operation completed. \\\hline
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 07 AA 03 00 00 00 00 00}\newline \texttt{E1 98} & t=9 s. Accept verification at t=9, before the cache deadline. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 07 AA 01 00 00 00 03 00}\newline \texttt{00 00 00 00 0E 14} & t=9 s. Accept verification at t=9, before the cache deadline. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 07 40 5B 53} & t=9 s. Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 05 60 8B 33} & t=10 s. Poll for completion. \\\hline
 PD\newline \texttt{PIVSPER} & \texttt{53 81 09 00 05 86 0A 1F E8} & t=10 s. Result 0x0A: no cached PIN. \\\hline
@@ -174,19 +174,19 @@ Example ID: \texttt{pin-expiration-submitted}.
 \begin{SimpleTable}{OSDP command and reply exchange}{3}
 {|L{0.20\SimpleUsableWidth}|L{0.50\SimpleUsableWidth}|L{0.30\SimpleUsableWidth}|}
 {\TableHeaderCell{Message} & \TableHeaderCell{Packet bytes (hex)} & \TableHeaderCell{Notes}}
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 05 AA 04 00 00 00 0A 00}\newline \texttt{CD 30} & t=0 s. Acquire a PIN; Cache Validity is 0x000A seconds. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 05 AA 00 00 00 00 04 00}\newline \texttt{00 00 0A 00 2B 5A} & t=0 s. Acquire a PIN; Cache Validity is 0x000A seconds. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 05 40 39 35} & t=0 s. Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 06 60 D8 66} & t=0 s. Poll for completion. \\\hline
 PD\newline \texttt{PIVSPER} & \texttt{53 81 09 00 06 86 00 05 10} & t=0 s. Result 0x00: requested PIN operation completed. \\\hline
-ACU\newline \texttt{PIVXMITPAIRING} & \texttt{53 01 10 00 07 AD 30 30 30 30 30 30}\newline \texttt{30 32 AE E4} & t=0 s. Supply the captured pairing code after SM preparation. \\\hline
+ACU\newline \texttt{PIVXMITPAIRING} & \texttt{53 01 14 00 07 AD 01 00 00 00 30 30}\newline \texttt{30 30 30 30 30 32 44 2A} & t=0 s. Supply the captured pairing code after SM preparation. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 07 40 5B 53} & t=0 s. Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 05 60 8B 33} & t=0 s. Poll for completion. \\\hline
-PD\newline \texttt{CARDSTATUSR} & \texttt{53 81 2A 00 05 85 01 02 01 01 B6 10}\newline \texttt{37 92 27 0F BD 08 B6 10 37 92 27 0F}\newline \texttt{BD 08 48 00 0B A0 00 00 03 08 00 00}\newline \texttt{10 00 01 00 D4 6F} & t=0 s. Status 0x01: SM and VCI established. \\\hline
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 06 AA 02 00 00 00 00 00}\newline \texttt{92 9A} & t=9 s. Accept verification at t=9, before the cache deadline. \\\hline
+PD\newline \texttt{CARDSTATUSR} & \texttt{53 81 2E 00 05 85 01 01 00 00 00 02}\newline \texttt{01 01 B6 10 37 92 27 0F BD 08 B6 10}\newline \texttt{37 92 27 0F BD 08 48 00 0B A0 00 00}\newline \texttt{03 08 00 00 10 00 01 00 50 74} & t=0 s. Presentation 0x00000001; security status 0x01: SM and VCI established. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 06 AA 01 00 00 00 02 00}\newline \texttt{00 00 00 00 DB 52} & t=9 s. Accept verification at t=9, before the cache deadline. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 06 40 6A 60} & t=9 s. Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 07 60 E9 55} & t=10 s. Poll for completion. \\\hline
 PD\newline \texttt{PIVSPER} & \texttt{53 81 09 00 07 86 00 35 27} & t=10 s. Result 0x00: requested PIN operation completed. \\\hline
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 05 AA 00 00 00 00 00 00}\newline \texttt{A7 D9} & t=10 s. Empty cache; credential PIN verified. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 05 AA 00 00 00 00 00 00}\newline \texttt{00 00 00 00 41 B3} & t=10 s. Empty cache; credential PIN verified. \\\hline
 PD\newline \texttt{PIVSPER} & \texttt{53 81 09 00 05 86 02 17 69} & t=10 s. Cache empty; credential PIN verified. \\\hline
 \end{SimpleTable}
 \endgroup
@@ -201,19 +201,19 @@ Example ID: \texttt{pin-expiration-reuse}.
 \begin{SimpleTable}{OSDP command and reply exchange}{3}
 {|L{0.20\SimpleUsableWidth}|L{0.50\SimpleUsableWidth}|L{0.30\SimpleUsableWidth}|}
 {\TableHeaderCell{Message} & \TableHeaderCell{Packet bytes (hex)} & \TableHeaderCell{Notes}}
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 05 AA 04 00 00 00 0A 00}\newline \texttt{CD 30} & t=0 s. Acquire a PIN; Cache Validity is 0x000A seconds. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 05 AA 00 00 00 00 04 00}\newline \texttt{00 00 0A 00 2B 5A} & t=0 s. Acquire a PIN; Cache Validity is 0x000A seconds. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 05 40 39 35} & t=0 s. Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 06 60 D8 66} & t=0 s. Poll for completion. \\\hline
 PD\newline \texttt{PIVSPER} & \texttt{53 81 09 00 06 86 00 05 10} & t=0 s. Result 0x00: requested PIN operation completed. \\\hline
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 07 AA 03 00 00 00 00 00}\newline \texttt{E1 98} & t=1 s. Explicit contact verification using the same cached PIN. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 07 AA 01 00 00 00 03 00}\newline \texttt{00 00 00 00 0E 14} & t=1 s. Explicit contact verification using the same cached PIN. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 07 40 5B 53} & t=1 s. Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 05 60 8B 33} & t=1 s. Poll for completion. \\\hline
 PD\newline \texttt{PIVSPER} & \texttt{53 81 09 00 05 86 00 55 49} & t=1 s. Result 0x00: requested PIN operation completed. \\\hline
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 06 AA 03 00 00 00 00 00}\newline \texttt{32 DF} & t=2 s. Explicit contact verification using the same cached PIN. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 06 AA 01 00 00 00 03 00}\newline \texttt{00 00 00 00 7B 17} & t=2 s. Explicit contact verification using the same cached PIN. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 06 40 6A 60} & t=2 s. Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 07 60 E9 55} & t=2 s. Poll for completion. \\\hline
 PD\newline \texttt{PIVSPER} & \texttt{53 81 09 00 07 86 00 35 27} & t=2 s. Result 0x00: requested PIN operation completed. \\\hline
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 05 AA 00 00 00 00 00 00}\newline \texttt{A7 D9} & t=10 s. Cache expired; credential PIN verification remains valid. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 05 AA 00 00 00 00 00 00}\newline \texttt{00 00 00 00 41 B3} & t=10 s. Cache expired; credential PIN verification remains valid. \\\hline
 PD\newline \texttt{PIVSPER} & \texttt{53 81 09 00 05 86 02 17 69} & t=10 s. Cache empty; credential PIN verified. \\\hline
 \end{SimpleTable}
 \endgroup
@@ -230,9 +230,9 @@ Example ID: \texttt{auto-status-word}.
 {|L{0.20\SimpleUsableWidth}|L{0.50\SimpleUsableWidth}|L{0.30\SimpleUsableWidth}|}
 {\TableHeaderCell{Message} & \TableHeaderCell{Packet bytes (hex)} & \TableHeaderCell{Notes}}
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 05 60 8B 33} & Poll for completion. \\\hline
-PD\newline \texttt{PIVSTATUS} & \texttt{53 81 46 00 05 89 39 00 00 00 38 00}\newline \texttt{06 00 01 00 00 00 02 00 00 00 00 00}\newline \texttt{00 00 00 00 00 00 00 00 00 00 00 00}\newline \texttt{00 00 00 00 00 00 00 00 00 00 00 00}\newline \texttt{00 00 00 00 00 00 00 00 00 00 00 00}\newline \texttt{00 00 00 9A 07 00 00 69 E4 69} & PIV Auto credential rejection; SW1/SW2 cross the fragment boundary. \\\hline
+PD\newline \texttt{PIVSTATUS} & \texttt{53 81 53 00 05 89 46 00 00 00 45 00}\newline \texttt{06 00 01 01 00 00 00 01 00 00 00 02}\newline \texttt{00 00 00 00 00 00 00 00 00 00 00 00}\newline \texttt{00 00 00 00 00 00 00 00 00 00 00 00}\newline \texttt{00 00 00 00 00 00 00 00 00 00 00 00}\newline \texttt{00 00 00 00 00 00 00 00 9A 07 00 00}\newline \texttt{00 00 00 00 00 00 00 00 69 FD 9D} & PIV Auto credential rejection; SW1/SW2 cross the fragment boundary. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 06 60 D8 66} & Poll for completion. \\\hline
-PD\newline \texttt{PIVSTATUS} & \texttt{53 81 0F 00 06 89 39 00 38 00 01 00}\newline \texttt{82 9D EB} & PIV Auto credential rejection; SW1/SW2 cross the fragment boundary. \\\hline
+PD\newline \texttt{PIVSTATUS} & \texttt{53 81 0F 00 06 89 46 00 45 00 01 00}\newline \texttt{82 E9 D9} & PIV Auto credential rejection; SW1/SW2 cross the fragment boundary. \\\hline
 \end{SimpleTable}
 \endgroup
 
@@ -246,16 +246,16 @@ Example ID: \texttt{sm-credential-rejection}.
 \begin{SimpleTable}{OSDP command and reply exchange}{3}
 {|L{0.20\SimpleUsableWidth}|L{0.50\SimpleUsableWidth}|L{0.30\SimpleUsableWidth}|}
 {\TableHeaderCell{Message} & \TableHeaderCell{Packet bytes (hex)} & \TableHeaderCell{Notes}}
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 05 AA 02 00 00 00 00 00}\newline \texttt{E7 52} & Verify a cached PIN over an established VCI; initial state is modeled. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 05 AA 01 00 00 00 02 00}\newline \texttt{00 00 00 00 44 57} & Verify a cached PIN over an established VCI; initial state is modeled. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 05 40 39 35} & Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 06 60 D8 66} & Poll for completion. \\\hline
 PD\newline \texttt{PIVSPER} & \texttt{53 81 09 00 06 86 03 66 20} & Result 0x03: PIN mismatch. \\\hline
-ACU\newline \texttt{PIVSPE} & \texttt{53 01 0E 00 07 AA 00 00 00 00 00 00}\newline \texttt{01 56} & Cache erased and PIN-verification state cleared after PIN mismatch. \\\hline
+ACU\newline \texttt{PIVSPE} & \texttt{53 01 12 00 07 AA 00 00 00 00 00 00}\newline \texttt{00 00 00 00 AB B5} & Cache erased and PIN-verification state cleared after PIN mismatch. \\\hline
 PD\newline \texttt{PIVSPER} & \texttt{53 81 09 00 07 86 00 35 27} & Cache empty; credential PIN verification absent. \\\hline
 ACU\newline \texttt{CARDSTATUS} & \texttt{53 01 09 00 05 A9 01 8C 9B} & Read credential status after ordinary rejection. \\\hline
 PD\newline \texttt{ACK} & \texttt{53 81 08 00 05 40 39 35} & Command accepted. \\\hline
 ACU\newline \texttt{POLL} & \texttt{53 01 08 00 06 60 D8 66} & Poll for completion. \\\hline
-PD\newline \texttt{CARDSTATUSR} & \texttt{53 81 2A 00 06 85 01 02 01 01 00 00}\newline \texttt{00 00 00 00 00 00 00 00 00 00 00 00}\newline \texttt{00 00 FF FF 0B A0 00 00 03 08 00 00}\newline \texttt{10 00 01 00 A9 03} & Status 0x01: SM and VCI established. \\\hline
+PD\newline \texttt{CARDSTATUSR} & \texttt{53 81 2E 00 06 85 01 01 00 00 00 02}\newline \texttt{01 01 00 00 00 00 00 00 00 00 00 00}\newline \texttt{00 00 00 00 00 00 FF FF 0B A0 00 00}\newline \texttt{03 08 00 00 10 00 01 00 23 40} & Presentation 0x00000001; security status 0x01: SM and VCI established. \\\hline
 \end{SimpleTable}
 \endgroup
 

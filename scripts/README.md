@@ -210,7 +210,7 @@ Expected result:
 ## `render_piv_auto_appendix_tables.py`
 
 Regenerates the Appendix C worked PIV Auto example tables from the verified
-simulation report. The generated tables include the KMAC challenge digest,
+simulation report. The generated tables include the challenge message, SHA-2 digest,
 tag `81` challenge input, full `GENERAL AUTHENTICATE` APDU, dynamic
 authentication response, and tag `82` length for each supported profile.
 
@@ -274,7 +274,14 @@ python3 scripts/capture_piv_auto_apdus.py \
 
 ## `simulate_piv_auto.py`
 
-Simulates the proposed PIV Auto flow with real cryptography and emits a readable JSON log. The script does not parse raw OSDP packets; it logs representative ACU, PD, and card steps while deriving the PIV Auto KDK from simulated SC2 session keys, deriving the KMAC256 challenge, validating CVC signatures, signing with the card authentication key, and verifying the final response. PIVMODE, PIVVCILOADTA, and PIVSTATUS examples use the generic `MpSizeTotal`, `MpOffset`, and `MpFragmentSize` fields and fragment their complete logical payloads.
+Simulates the proposed PIV Auto flow and emits a JSON log. It expands a
+synthetic Challenge Derivation Key using the SP 800-108 counter-mode AES-256-CMAC KDF,
+hashes the challenge message with SHA-256 for RSA and P-256 or SHA-384 for P-384,
+validates CVC signatures, and verifies the card authentication signature. The simulator
+models Secure Channel authorization and operates on logical payloads. Use only
+synthetic keys. The report and generated payload contain the supplied key.
+PIVMODE, PIVVCILOADTA, and PIVSTATUS examples use the generic
+`MpSizeTotal`, `MpOffset`, and `MpFragmentSize` fields.
 
 The demo uses reusable no-password PKCS#12 fixtures under
 `../test-vectors/piv-auto-demo/`, copied from GSA FICAM card-builder material.
@@ -284,7 +291,7 @@ Run the positive flow from this `scripts/` directory:
 ```bash
 ./simulate_piv_auto.py \
   --all-profiles \
-  --sc2-session-keys 00112233445566778899AABBCCDDEEFF102132435465768798A9BACBDCEDFE0FFFEEDDCCBBAA99887766554433221100 \
+  --challenge-derivation-key 00112233445566778899AABBCCDDEEFF102132435465768798A9BACBDCEDFE0F \
   --output ../test-vectors/piv-auto-demo/generated/piv-auto-simulation-report.json
 ```
 
@@ -296,6 +303,7 @@ Expected result:
 - `acu_validation.card_response_signature_verified`: `true`
 - `poll_response.reply_code`: `0x89`
 - `poll_response.reply`: `osdp_PIVSTATUS`
+- `poll_response.data_model`: `0x01` (PIV)
 - `multipart_commands`: complete PIVMODE and PIVVCILOADTA payloads with generic OSDP multipart fields
 - `profile_coverage[*].verified`: `true`
 
@@ -307,4 +315,32 @@ Run negative examples:
 ./simulate_piv_auto.py --negative tampered-response
 ./simulate_piv_auto.py --negative wrong-anchor
 ./simulate_piv_auto.py --negative missing-intermediate-cvc
+```
+
+## Software-only OSDP stack checks
+
+Run `make test` from the proposal repository for the Enhanced PIV reference
+models and vectors. The following independent stack checks exercise baseline
+behavior without an RS-485 adapter or a card. They exercise different layers
+of the proposal's interoperability checks.
+
+From a LibOSDP source checkout at revision
+`842cfabaf40fd11dc282edbc70c99aa9ed2b971a`, initialize its submodules, build the
+Python bindings, and run the upstream cases for a shared software bus,
+capabilities, Secure Channel, and stock smart-card commands. Use the same
+Python interpreter for the build and test, with setuptools and pytest installed.
+
+```bash
+(cd python && python3 setup.py build_ext --inplace)
+PYTHONPATH="$PWD/python" python3 -m pytest -q \
+  tests/pytest/test_connection_topologies.py tests/pytest/test_capabilities.py \
+  tests/pytest/test_sc_keys.py tests/pytest/test_smartcard.py
+```
+
+Run the existing Aporta OSDP driver regression assembly from the local
+`osdp-local-dev` workspace with VSTest. Its test inputs use the earlier Aporta
+driver and do not negotiate the revised Enhanced PIV profile.
+
+```bash
+dotnet vstest ../osdp-local-dev/src/Aporta/src/Aporta.Drivers.OSDP.Tests/bin/Debug/net10.0/Aporta.Drivers.OSDP.Tests.dll
 ```

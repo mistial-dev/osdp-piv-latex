@@ -3,5 +3,6 @@
   \PacketRow{0x02}{MpSizeTotal}{Total size of the complete PUT DATA payload, least-significant byte first.}{0x0000-0xFFFF}
   \PacketRow{0x02}{MpOffset}{Offset of this fragment within the complete payload, least-significant byte first.}{0x0000-0xFFFF}
   \PacketRow{0x02}{MpFragmentSize}{Number of payload bytes carried in this fragment, least-significant byte first.}{0x0000-0xFFFF}
+  \PacketRow{0x04}{Presentation Identifier}{Identifier of the intended card presentation, least-significant octet first. See paragraph~\ref{sec:piv-presentation}.}{0x00000001\allowbreak-0xFFFFFFFF}
   \PacketRow{0x00-n}{Data}{BER-TLV payload to be written to the credential. This field already includes the outer object tag selected by the ACU.}{0x00-0xFF}
 \end{PacketTable}
